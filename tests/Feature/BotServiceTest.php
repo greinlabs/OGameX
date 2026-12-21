@@ -140,9 +140,11 @@ class BotServiceTest extends IsolatedAccountTestCase
         $this->assertSame($bot->username, $spendingMessage->params['bot_name']);
         $this->assertSame($coordinates, $spendingMessage->params['coordinates']);
         $this->assertMatchesRegularExpression(
-            '/^Resources spent: Metal [\d,]+, Crystal [\d,]+, Deuterium [\d,]+\.$/',
+            '/Resources spent: Metal [\d,]+, Crystal [\d,]+, Deuterium [\d,]+\./',
             $spendingMessage->params['action']
         );
+        $this->assertStringContainsString('Investments:', $spendingMessage->params['action']);
+        $this->assertStringContainsString('Mining:', $spendingMessage->params['action']);
     }
 
     public function testBotActivityMessageFailureIsLoggedWithoutAbortingCreation(): void

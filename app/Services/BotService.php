@@ -180,6 +180,7 @@ class BotService
                                     return [
                                         'produced' => 0,
                                         'spent' => ['metal' => 0, 'crystal' => 0, 'deuterium' => 0],
+                                        'investments' => [],
                                     ];
                                 }
 
@@ -191,10 +192,11 @@ class BotService
                                 $researchPercentage = min(100, max(0, (int)$this->settingsService->get('bot_research_percentage', 10)));
                                 $miningPercentage = min(100, max(0, (int)$this->settingsService->get('bot_mining_percentage', 10)));
                                 $built = 0;
+                                $investments = [];
                                 foreach ([
-                                    [ObjectService::getShipObjects(), $attackPercentage],
-                                    [ObjectService::getDefenseObjects(), $defensePercentage],
-                                ] as [$objects, $percentage]) {
+                                    ['Attack ships', ObjectService::getShipObjects(), $attackPercentage],
+                                    ['Defense', ObjectService::getDefenseObjects(), $defensePercentage],
+                                ] as [$category, $objects, $percentage]) {
                                     $budget = new Resources(
                                         floor($available->metal->get() * ($percentage / 100)),
                                         floor($available->crystal->get() * ($percentage / 100)),
@@ -227,6 +229,12 @@ class BotService
                                                 $budget->crystal->set($budget->crystal->get() - $queuedCost->crystal->get());
                                                 $budget->deuterium->set($budget->deuterium->get() - $queuedCost->deuterium->get());
                                                 $built += $queuedAmount;
+                                                $investments[] = sprintf(
+                                                    '%s: %s x %s',
+                                                    $category,
+                                                    $object->title,
+                                                    AppUtil::formatNumber($queuedAmount)
+                                                );
                                             }
                                         } catch (Throwable $e) {
                                             Log::warning('Bot unit production could not be queued', [
@@ -273,6 +281,11 @@ class BotService
                                                 ->count();
                                             if ($queueCountAfter > $queueCountBefore) {
                                                 $built++;
+                                                $investments[] = sprintf(
+                                                    'Mining: %s level %d',
+                                                    $mine->title,
+                                                    $levelAfterQueue + 1
+                                                );
                                                 break;
                                             }
                                         } catch (Throwable $e) {
@@ -314,6 +327,11 @@ class BotService
                                             $queueCountAfter = $researchQueue->activeResearchQueueItemCount($player, $research->id);
                                             if ($queueCountAfter > $queueCountBefore) {
                                                 $built++;
+                                                $investments[] = sprintf(
+                                                    'Research: %s level %d',
+                                                    $research->title,
+                                                    $nextLevel
+                                                );
                                                 break;
                                             }
                                         } catch (Throwable $e) {
@@ -339,6 +357,7 @@ class BotService
                                         'crystal' => max(0, $available->crystal->get() - $remaining->crystal->get()),
                                         'deuterium' => max(0, $available->deuterium->get() - $remaining->deuterium->get()),
                                     ],
+                                    'investments' => $investments,
                                 ];
                             }, 3);
 
@@ -359,11 +378,16 @@ class BotService
                                     AppUtil::formatNumber($spent['crystal']),
                                     AppUtil::formatNumber($spent['deuterium'])
                                 );
+                                $investments = $production['investments'];
+                                if ($investments !== []) {
+                                    $action .= "\nInvestments:\n- " . implode("\n- ", $investments);
+                                }
                                 Log::info('Bot resources spent', [
                                     'bot_id' => $bot->id,
                                     'bot_name' => $bot->username,
                                     'coordinates' => $coordinates,
                                     'resources_spent' => $spent,
+                                    'investments' => $investments,
                                 ]);
                                 $this->notifyAdmins($bot->username, $coordinates, $action);
                             }
