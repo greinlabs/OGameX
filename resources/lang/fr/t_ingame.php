@@ -252,6 +252,7 @@ return [
         'speed_up_unavailable' => 'Cette flotte n’est plus en transit ou ne peut pas être accélérée.',
         'speed_up_insufficient' => 'Vous avez besoin de 10 000 de matière noire pour accélérer une flotte.',
         'speed_up_failed' => 'Impossible d’accélérer la flotte. Veuillez réessayer.',
+        'player_attack_protection' => 'Ce joueur a récemment été attaqué trop souvent et est temporairement protégé.',
         'start_time' => 'Heure de début',
         'time_of_arrival' => 'Heure d\'arrivée',
         'deep_space' => 'Espace profond',

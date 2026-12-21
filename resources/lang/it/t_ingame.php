@@ -325,6 +325,7 @@ return [
         'speed_up_unavailable'     => 'Questa flotta non è più in viaggio o non può essere accelerata.',
         'speed_up_insufficient'    => 'Servono 10.000 unità di Materia Oscura per accelerare una flotta.',
         'speed_up_failed'          => 'Impossibile accelerare la flotta. Riprova.',
+        'player_attack_protection' => 'Questo giocatore è stato attaccato troppe volte di recente ed è temporaneamente protetto.',
         'start_time'               => 'Ora di partenza',
         'time_of_arrival'          => 'Ora di arrivo',
         'deep_space'               => 'Spazio profondo',

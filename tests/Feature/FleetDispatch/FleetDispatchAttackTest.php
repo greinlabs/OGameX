@@ -15,6 +15,7 @@ use OGame\Models\FleetMission;
 use OGame\Models\Message;
 use OGame\Models\Planet;
 use OGame\Models\Resources;
+use OGame\Services\AttackProtectionService;
 use OGame\Services\DebrisFieldService;
 use OGame\Services\FleetMissionService;
 use OGame\Services\ObjectService;
@@ -121,6 +122,91 @@ class FleetDispatchAttackTest extends FleetDispatchTestCase
         $unitCollection = new UnitCollection();
         $unitCollection->addUnit(ObjectService::getUnitObjectByMachineName('light_fighter'), 1);
         $this->fleetCheckToOtherPlayer($unitCollection, true);
+    }
+
+    public function testProtectedPlayerCannotBeSelectedAsAnAttackTarget(): void
+    {
+        $this->basicSetup();
+        $target = $this->createForeignPlanet();
+        $targetPlayer = $target->getPlayer();
+        if ($targetPlayer === null) {
+            $this->fail('Target planet has no player.');
+        }
+
+        $protectionService = resolve(AttackProtectionService::class);
+        for ($attack = 1; $attack <= 5; $attack++) {
+            $protectionService->registerIncomingAttack(
+                930000 + $attack,
+                $this->planetService->getPlayer()->getId(),
+                $targetPlayer->getId()
+            );
+        }
+
+        $unitCollection = new UnitCollection();
+        $unitCollection->addUnit(ObjectService::getUnitObjectByMachineName('light_fighter'), 1);
+        $this->checkTargetFleet($target->getPlanetCoordinates(), $unitCollection, PlanetType::Planet, false);
+        $this->dispatchFleet(
+            $target->getPlanetCoordinates(),
+            $unitCollection,
+            new Resources(0, 0, 0, 0),
+            PlanetType::Planet,
+            0,
+            false
+        );
+
+        $this->assertSame(5, \Illuminate\Support\Facades\DB::table('received_attacks')
+            ->where('attacked_user_id', $targetPlayer->getId())
+            ->count());
+    }
+
+    public function testFleetAlreadyInTransitReturnsWhenTargetBecomesProtected(): void
+    {
+        $this->basicSetup();
+        $target = $this->createForeignPlanet();
+        $targetPlayer = $target->getPlayer();
+        if ($targetPlayer === null) {
+            $this->fail('Target planet has no player.');
+        }
+
+        $protectionService = resolve(AttackProtectionService::class);
+        for ($attack = 1; $attack <= 4; $attack++) {
+            $protectionService->registerIncomingAttack(
+                940000 + $attack,
+                $this->planetService->getPlayer()->getId(),
+                $targetPlayer->getId()
+            );
+        }
+
+        $units = new UnitCollection();
+        $units->addUnit(ObjectService::getUnitObjectByMachineName('light_fighter'), 1);
+        $this->dispatchFleet($target->getPlanetCoordinates(), $units, new Resources(), PlanetType::Planet);
+        $this->dispatchFleet($target->getPlanetCoordinates(), $units, new Resources(), PlanetType::Planet);
+
+        $outboundMissions = FleetMission::query()
+            ->where('user_id', $this->currentUserId)
+            ->where('mission_type', 1)
+            ->whereNull('parent_id')
+            ->orderBy('id')
+            ->get();
+        $this->assertCount(2, $outboundMissions);
+
+        $missionService = resolve(FleetMissionService::class, ['player' => $this->planetService->getPlayer()]);
+        $duration = $missionService->calculateFleetMissionDuration(
+            $this->planetService,
+            $target->getPlanetCoordinates(),
+            $units,
+            resolve(AttackMission::class)
+        );
+        $this->travel($duration + 1)->seconds();
+
+        $missionService->updateMission($outboundMissions[0]);
+        $missionService->updateMission($outboundMissions[1]);
+
+        $this->assertSame(5, \Illuminate\Support\Facades\DB::table('received_attacks')
+            ->where('attacked_user_id', $targetPlayer->getId())
+            ->count());
+        $this->assertSame(1, BattleReport::where('planet_user_id', $targetPlayer->getId())->count());
+        $this->assertSame(1, FleetMission::where('parent_id', $outboundMissions[1]->id)->count());
     }
 
     /**

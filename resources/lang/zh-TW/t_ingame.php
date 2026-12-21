@@ -278,6 +278,7 @@ return [
         'speed_up_unavailable'     => '此艦隊已不在航行中，或無法加速。',
         'speed_up_insufficient'    => '加速艦隊需要 10,000 暗物質。',
         'speed_up_failed'          => '無法加速艦隊，請稍後再試。',
+        'player_attack_protection' => '此玩家近期遭受過多攻擊，目前受到暫時保護。',
         'start_time'               => '開始時間',
         'time_of_arrival'          => '到達時間',
         'deep_space'               => '深空',

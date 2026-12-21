@@ -50,6 +50,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $updated_at
  * @property-read Planet|null $planetFrom
  * @property-read Planet|null $planetTo
+ * @property-read FleetUnion|null $union
  * @method static Builder|FleetMission newModelQuery()
  * @method static Builder|FleetMission newQuery()
  * @method static Builder|FleetMission query()

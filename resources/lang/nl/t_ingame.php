@@ -325,6 +325,7 @@ return [
         'speed_up_unavailable'     => 'Deze vloot is niet meer onderweg of kan niet worden versneld.',
         'speed_up_insufficient'    => 'Je hebt 10.000 Donkere Materie nodig om een vloot te versnellen.',
         'speed_up_failed'          => 'De vloot kon niet worden versneld. Probeer het opnieuw.',
+        'player_attack_protection' => 'Deze speler is onlangs te vaak aangevallen en wordt tijdelijk beschermd.',
         'start_time'               => 'Vertrektijd',
         'time_of_arrival'          => 'Aankomsttijd',
         'deep_space'               => 'Diep heelal',

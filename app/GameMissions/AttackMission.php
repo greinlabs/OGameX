@@ -18,6 +18,7 @@ use OGame\Models\Enums\PlanetType;
 use OGame\Models\FleetMission;
 use OGame\Models\Planet\Coordinate;
 use OGame\Models\Resources;
+use OGame\Services\AttackProtectionService;
 use OGame\Services\CharacterClassService;
 use OGame\Services\DebrisFieldService;
 use OGame\Services\ObjectService;
@@ -77,6 +78,11 @@ class AttackMission extends GameMission
             return $adminCheck;
         }
 
+        $targetPlayer = $targetPlanet->getPlayer();
+        if ($targetPlayer !== null && app(AttackProtectionService::class)->isPlayerProtected($targetPlayer->getId())) {
+            return new MissionPossibleStatus(false, __('t_ingame.fleet.player_attack_protection'));
+        }
+
         // If all checks pass, the mission is possible.
         return new MissionPossibleStatus(true);
     }
@@ -104,6 +110,16 @@ class AttackMission extends GameMission
         $defenderPlayer = $defenderPlanet->getPlayer();
         if ($defenderPlayer === null) {
             throw new RuntimeException('Attack mission target planet has no owner.');
+        }
+
+        $attackAllowed = app(AttackProtectionService::class)->registerIncomingAttack(
+            $mission->id,
+            $mission->user_id,
+            $defenderPlayer->getId()
+        );
+        if (!$attackAllowed) {
+            $this->returnBlockedAttackFleets($mission);
+            return;
         }
 
         // Trigger defender planet update to make sure the battle uses up-to-date info.
@@ -553,6 +569,24 @@ class AttackMission extends GameMission
         }
         // End of single-attacker return processing
         // Note: For multi-attacker battles, each fleet is already processed above with its own return mission
+    }
+
+    private function returnBlockedAttackFleets(FleetMission $mission): void
+    {
+        $missions = $mission->isInUnion() && $mission->union !== null
+            ? $mission->union->activeFleetMissions()
+                ->where('processed', 0)
+                ->where('canceled', 0)
+                ->get()
+            : collect([$mission]);
+
+        foreach ($missions as $fleetMission) {
+            $units = $this->fleetMissionService->getFleetUnits($fleetMission);
+            $resources = $this->fleetMissionService->getResources($fleetMission);
+            $fleetMission->processed = 1;
+            $fleetMission->save();
+            $this->startReturn($fleetMission, $resources, $units);
+        }
     }
 
     /**

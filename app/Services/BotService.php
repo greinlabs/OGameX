@@ -686,6 +686,7 @@ class BotService
                 ->whereIn('id', $candidates->pluck('user_id')->unique())
                 ->get()
                 ->keyBy('id');
+            $attackProtectionService = resolve(AttackProtectionService::class);
 
             $units = new UnitCollection();
             foreach (ObjectService::getShipObjects() as $ship) {
@@ -707,7 +708,11 @@ class BotService
             $targetCoordinate = null;
             foreach ($candidates as $candidate) {
                 $targetUser = $targetUsers->get($candidate->user_id);
-                if ($targetUser === null || (bool)$targetUser->vacation_mode) {
+                if (
+                    $targetUser === null
+                    || (bool)$targetUser->vacation_mode
+                    || $attackProtectionService->isPlayerProtected($targetUser->id)
+                ) {
                     continue;
                 }
 

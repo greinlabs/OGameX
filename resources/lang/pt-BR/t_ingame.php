@@ -383,6 +383,7 @@ return [
         'speed_up_unavailable'     => 'Esta frota não está mais em trânsito ou não pode ser acelerada.',
         'speed_up_insufficient'    => 'Você precisa de 10.000 de Matéria Escura para acelerar uma frota.',
         'speed_up_failed'          => 'Não foi possível acelerar a frota. Tente novamente.',
+        'player_attack_protection' => 'Este jogador foi atacado muitas vezes recentemente e está temporariamente protegido.',
         'start_time'               => 'Hora de início',
         'time_of_arrival'          => 'Hora de chegada',
         'deep_space'               => 'Espaço profundo',

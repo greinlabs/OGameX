@@ -383,6 +383,7 @@ return [
         'speed_up_unavailable'     => 'This fleet is no longer in transit or cannot be sped up.',
         'speed_up_insufficient'    => 'You need 10,000 Dark Matter to speed up a fleet.',
         'speed_up_failed'          => 'The fleet could not be sped up. Please try again.',
+        'player_attack_protection' => 'This player has recently been attacked too many times and is temporarily protected.',
         'start_time'               => 'Start time',
         'time_of_arrival'          => 'Time of arrival',
         'deep_space'               => 'Deep space',
