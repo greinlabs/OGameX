@@ -10,7 +10,7 @@ if ($fleet_event->is_return_trip) {
 }
 @endphp
 
-<div id="fleet{{ $fleet_event->id }}" class="fleetDetails detailsOpened"
+<div id="fleet{{ $fleet_event->id }}" class="fleetDetails detailsOpened{{ $fleet_event->can_speed_up ? ' speedup-enabled' : '' }}"
      data-mission-type="{{ $fleet_event->mission_type }}"
      data-return-flight="{{ $fleet_event->is_return_trip ? '1' : '' }}"
      data-arrival-time="{{ $fleet_event->mission_time_arrival }}">
@@ -57,6 +57,13 @@ if ($fleet_event->is_return_trip) {
                title="{{ __('t_ingame.fleet.recall') }}:| {{ date('d.m.Y', $fleet_event->active_recall_time) }}<br>{{ date('H:i:s', $fleet_event->active_recall_time) }}">
                 <img src="/img/icons/89624964d4b06356842188dba05b1b.gif" height="16" width="16"/>
             </a>
+        </span>
+    @endif
+    @if ($fleet_event->can_speed_up)
+        <span class="fleetSpeedup">
+            <a class="tooltip speedUpFleet" data-fleet-id="{{ $fleet_event->id }}"
+               aria-label="{{ __('t_ingame.fleet.speed_up') }}"
+               title="{{ __('t_ingame.fleet.speed_up_tooltip') }}">&#187;</a>
         </span>
     @endif
 

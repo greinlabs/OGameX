@@ -6,7 +6,10 @@ use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
+use OGame\Enums\DarkMatterTransactionType;
 use OGame\Factories\GameMissionFactory;
 use OGame\Factories\PlanetServiceFactory;
 use OGame\GameConstants\UniverseConstants;
@@ -23,6 +26,7 @@ use OGame\Models\Resources;
 use OGame\Models\User;
 use OGame\Services\CharacterClassService;
 use OGame\Services\CoordinateDistanceCalculator;
+use OGame\Services\DarkMatterService;
 use OGame\Services\FleetMissionService;
 use OGame\Services\FleetUnionService;
 use OGame\Services\MessageService;
@@ -32,6 +36,7 @@ use OGame\Services\PlayerService;
 use OGame\Services\SettingsService;
 use OGame\ViewModels\FleetEventRowViewModel;
 use OGame\ViewModels\UnitViewModel;
+use Throwable;
 
 class FleetController extends OGameController
 {
@@ -220,6 +225,7 @@ class FleetController extends OGameController
             // Planet relocation ship transfers (deployment to self) cannot be recalled.
             $isRelocationTransfer = ($row->mission_type === 4 && $row->planet_id_from === $row->planet_id_to);
             $eventRowViewModel->is_recallable = ($row->mission_type !== 10 && !$isRelocationTransfer);
+            $eventRowViewModel->can_speed_up = $row->user_id === $player->getId() && $row->isSpeedupEligibleAt(time());
 
             // Track union membership for ACS Attack grouping
             $eventRowViewModel->union_id = $row->union_id;
@@ -243,7 +249,8 @@ class FleetController extends OGameController
             // Add return trip info to the same row (not as separate row) if the mission has a return mission
             if ($fleetMissionService->missionHasReturnMission($eventRowViewModel->mission_type) && !$eventRowViewModel->is_return_trip) {
                 $eventRowViewModel->has_return_trip = true;
-                $eventRowViewModel->return_time_arrival = $row->time_arrival + ($row->time_arrival - $row->time_departure) + ($row->time_holding ?? 0);
+                $returnStartTime = $row->time_arrival + ($row->mission_type === 5 ? 0 : ($row->time_holding ?? 0));
+                $eventRowViewModel->return_time_arrival = $returnStartTime + $row->getOriginalTransitDuration();
             }
 
             // Calculate timer values
@@ -845,6 +852,78 @@ class FleetController extends OGameController
             'newAjaxToken' => csrf_token(),
             'success' => true,
         ]);
+    }
+
+    /**
+     * Spend Dark Matter to shorten the remaining travel time of an owned fleet.
+     */
+    public function dispatchSpeedUpFleet(
+        PlayerService $player,
+        DarkMatterService $darkMatterService
+    ): JsonResponse {
+        $validated = request()->validate([
+            'fleet_mission_id' => 'required|integer|min:1',
+        ]);
+        $fleetMissionId = (int) $validated['fleet_mission_id'];
+        $cost = 10000;
+
+        try {
+            $result = DB::transaction(function () use ($player, $darkMatterService, $fleetMissionId, $cost): array {
+                $fleetMission = FleetMission::query()
+                    ->whereKey($fleetMissionId)
+                    ->where('user_id', $player->getId())
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($fleetMission === null || !$fleetMission->isSpeedupEligibleAt((int) now()->timestamp)) {
+                    return [
+                        'success' => false,
+                        'message' => __('t_ingame.fleet.speed_up_unavailable'),
+                    ];
+                }
+
+                $user = User::query()->lockForUpdate()->find($player->getId());
+                if ($user === null) {
+                    throw new Exception('Fleet speed-up user could not be found.');
+                }
+
+                if ($user->dark_matter < $cost) {
+                    return [
+                        'success' => false,
+                        'message' => __('t_ingame.fleet.speed_up_insufficient'),
+                    ];
+                }
+
+                $remainingTime = $fleetMission->getTransitArrivalTime() - (int) now()->timestamp;
+                $secondsSaved = max(1, (int) floor($remainingTime * 0.1));
+
+                $darkMatterService->debit(
+                    $user,
+                    $cost,
+                    DarkMatterTransactionType::SPEEDUP->value,
+                    "Fleet speed-up for mission #{$fleetMission->id}"
+                );
+
+                $fleetMission->time_arrival -= $secondsSaved;
+                $fleetMission->speedup_seconds = ($fleetMission->speedup_seconds ?? 0) + $secondsSaved;
+                $fleetMission->save();
+
+                return ['success' => true];
+            });
+        } catch (Throwable $exception) {
+            Log::error('Fleet speed-up failed.', [
+                'fleet_mission_id' => $fleetMissionId,
+                'user_id' => $player->getId(),
+                'exception' => $exception,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => __('t_ingame.fleet.speed_up_failed'),
+            ], 500);
+        }
+
+        return response()->json($result, $result['success'] ? 200 : 422);
     }
 
     /**

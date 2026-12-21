@@ -21,6 +21,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $union_slot
  * @property int $time_departure
  * @property int $time_arrival
+ * @property int $speedup_seconds
  * @property float $metal
  * @property float $crystal
  * @property float $deuterium
@@ -105,6 +106,31 @@ use Illuminate\Support\Carbon;
  */
 class FleetMission extends Model
 {
+    public function getTransitArrivalTime(): int
+    {
+        if ($this->mission_type === 5 && $this->parent_id === null) {
+            return $this->time_arrival - ($this->time_holding ?? 0);
+        }
+
+        return $this->time_arrival;
+    }
+
+    public function getOriginalTransitDuration(): int
+    {
+        return $this->getTransitArrivalTime() - $this->time_departure + ($this->speedup_seconds ?? 0);
+    }
+
+    public function isSpeedupEligibleAt(int $timestamp): bool
+    {
+        $isRelocationTransfer = $this->mission_type === 4 && $this->planet_id_from === $this->planet_id_to;
+
+        return !$this->canceled
+            && !$this->processed
+            && $this->mission_type !== 10
+            && !$isRelocationTransfer
+            && $this->getTransitArrivalTime() > $timestamp;
+    }
+
     /**
      * Get the planet that this fleet mission is going from.
      */

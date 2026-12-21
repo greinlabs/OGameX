@@ -23,6 +23,8 @@ class FleetEventRowViewModel
      */
     public bool $is_recallable;
 
+    public bool $can_speed_up = false;
+
     public string $friendly_status;
 
     public bool $has_return_trip = false;

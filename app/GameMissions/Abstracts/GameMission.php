@@ -540,13 +540,7 @@ abstract class GameMission
         // If an override duration is provided (e.g. recalculated natural speed after battle), use it.
         // For ACS Defend, one-way duration = physical arrival - departure
         // For other missions, one-way duration = arrival - departure
-        if ($overrideReturnDuration !== null) {
-            $oneWayDuration = $overrideReturnDuration;
-        } elseif ($parentMission->mission_type === 5 && $parentMission->time_holding !== null) {
-            $oneWayDuration = ($parentMission->time_arrival - $parentMission->time_holding) - $parentMission->time_departure;
-        } else {
-            $oneWayDuration = $parentMission->time_arrival - $parentMission->time_departure;
-        }
+        $oneWayDuration = $overrideReturnDuration ?? $parentMission->getOriginalTransitDuration();
         $time_end = $time_start + $oneWayDuration + $additionalReturnTripTime;
 
         // Create new return mission object

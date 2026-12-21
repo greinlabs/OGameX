@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use OGame\GameObjects\Models\Units\UnitCollection;
 use OGame\Models\Enums\PlanetType;
+use OGame\Models\FleetMission;
 use OGame\Models\Resources;
+use OGame\Models\User;
 use OGame\Services\FleetMissionService;
 use OGame\Services\ObjectService;
 use Tests\FleetDispatchTestCase;
@@ -167,6 +169,7 @@ class FleetMovementTest extends FleetDispatchTestCase
 
         // Should show recall button
         $response->assertSee('recallFleet', false);
+        $response->assertSee('speedUpFleet', false);
     }
 
     /**
@@ -207,6 +210,143 @@ class FleetMovementTest extends FleetDispatchTestCase
         $response = $this->get('/fleet/movement');
         $response->assertStatus(200);
         $response->assertSee('Transport (R)');
+    }
+
+    public function testFleetSpeedUpSpendsDarkMatterAndReducesRemainingTravelByTenPercent(): void
+    {
+        $this->basicSetup();
+        $this->travelTo(now());
+
+        $user = $this->planetService->getPlayer()->getUser();
+        $user->dark_matter = 12000;
+        $user->save();
+
+        $unitCollection = new UnitCollection();
+        $unitCollection->addUnit(ObjectService::getUnitObjectByMachineName('small_cargo'), 1);
+        $this->sendMissionToSecondPlanet($unitCollection, new Resources(100, 100, 0, 0));
+
+        $mission = FleetMission::query()->where('user_id', $user->id)->latest('id')->firstOrFail();
+        $arrivalTime = $mission->time_arrival;
+        $remainingTime = $mission->getTransitArrivalTime() - now()->timestamp;
+        $expectedSecondsSaved = max(1, (int) floor($remainingTime * 0.1));
+        $originalDuration = $mission->getOriginalTransitDuration();
+
+        $response = $this->postJson('/ajax/fleet/dispatch/speed-up', [
+            'fleet_mission_id' => $mission->id,
+        ]);
+
+        $response->assertOk()->assertJson(['success' => true]);
+        $mission->refresh();
+        $this->assertSame($arrivalTime - $expectedSecondsSaved, $mission->time_arrival);
+        $this->assertSame($expectedSecondsSaved, $mission->speedup_seconds);
+        $this->assertSame($originalDuration, $mission->getOriginalTransitDuration());
+        $this->assertSame(2000, $user->fresh()->dark_matter);
+    }
+
+    public function testFleetSpeedUpDoesNotAccelerateTheFutureReturnTrip(): void
+    {
+        $this->basicSetup();
+        $this->travelTo(now());
+
+        $user = $this->planetService->getPlayer()->getUser();
+        $user->dark_matter = 10000;
+        $user->save();
+
+        $unitCollection = new UnitCollection();
+        $unitCollection->addUnit(ObjectService::getUnitObjectByMachineName('small_cargo'), 1);
+        $this->sendMissionToSecondPlanet($unitCollection, new Resources(100, 100, 0, 0));
+
+        $mission = FleetMission::query()->where('user_id', $user->id)->latest('id')->firstOrFail();
+        $originalDuration = $mission->getOriginalTransitDuration();
+
+        $response = $this->postJson('/ajax/fleet/dispatch/speed-up', [
+            'fleet_mission_id' => $mission->id,
+        ]);
+        $response->assertOk();
+
+        $mission->refresh();
+        $this->travelTo(\Illuminate\Support\Carbon::createFromTimestamp($mission->time_arrival));
+        $fleetMissionService = resolve(FleetMissionService::class, ['player' => $this->planetService->getPlayer()]);
+        $fleetMissionService->updateMission($mission);
+
+        $returnMission = FleetMission::query()->where('parent_id', $mission->id)->firstOrFail();
+        $this->assertSame($originalDuration, $returnMission->time_arrival - $returnMission->time_departure);
+    }
+
+    public function testFleetSpeedUpRejectsInsufficientDarkMatterWithoutChangingMission(): void
+    {
+        $this->basicSetup();
+        $this->travelTo(now());
+
+        $user = $this->planetService->getPlayer()->getUser();
+        $user->dark_matter = 9999;
+        $user->save();
+
+        $unitCollection = new UnitCollection();
+        $unitCollection->addUnit(ObjectService::getUnitObjectByMachineName('small_cargo'), 1);
+        $this->sendMissionToSecondPlanet($unitCollection, new Resources(100, 100, 0, 0));
+
+        $mission = FleetMission::query()->where('user_id', $user->id)->latest('id')->firstOrFail();
+        $arrivalTime = $mission->time_arrival;
+
+        $response = $this->postJson('/ajax/fleet/dispatch/speed-up', [
+            'fleet_mission_id' => $mission->id,
+        ]);
+
+        $response->assertUnprocessable()->assertJson(['success' => false]);
+        $mission->refresh();
+        $this->assertSame($arrivalTime, $mission->time_arrival);
+        $this->assertSame(0, $mission->speedup_seconds);
+        $this->assertSame(9999, $user->fresh()->dark_matter);
+    }
+
+    public function testFleetSpeedUpRejectsMissionsThatAreNoLongerInTransit(): void
+    {
+        $this->basicSetup();
+        $this->travelTo(now());
+
+        $user = $this->planetService->getPlayer()->getUser();
+        $user->dark_matter = 10000;
+        $user->save();
+
+        $unitCollection = new UnitCollection();
+        $unitCollection->addUnit(ObjectService::getUnitObjectByMachineName('small_cargo'), 1);
+        $this->sendMissionToSecondPlanet($unitCollection, new Resources(100, 100, 0, 0));
+
+        $mission = FleetMission::query()->where('user_id', $user->id)->latest('id')->firstOrFail();
+        $mission->time_arrival = now()->timestamp - 1;
+        $mission->save();
+
+        $response = $this->postJson('/ajax/fleet/dispatch/speed-up', [
+            'fleet_mission_id' => $mission->id,
+        ]);
+
+        $response->assertUnprocessable()->assertJson(['success' => false]);
+        $this->assertSame(10000, $user->fresh()->dark_matter);
+    }
+
+    public function testFleetSpeedUpRejectsMissionsOwnedByAnotherPlayer(): void
+    {
+        $this->basicSetup();
+
+        $user = $this->planetService->getPlayer()->getUser();
+        $user->dark_matter = 10000;
+        $user->save();
+
+        $unitCollection = new UnitCollection();
+        $unitCollection->addUnit(ObjectService::getUnitObjectByMachineName('small_cargo'), 1);
+        $this->sendMissionToSecondPlanet($unitCollection, new Resources(100, 100, 0, 0));
+
+        $mission = FleetMission::query()->where('user_id', $user->id)->latest('id')->firstOrFail();
+        $mission->user_id = User::factory()->create()->id;
+        $mission->save();
+
+        $response = $this->postJson('/ajax/fleet/dispatch/speed-up', [
+            'fleet_mission_id' => $mission->id,
+        ]);
+
+        $response->assertUnprocessable()->assertJson(['success' => false]);
+        $this->assertSame(10000, $user->fresh()->dark_matter);
     }
 
     /**

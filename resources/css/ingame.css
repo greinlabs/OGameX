@@ -12,7 +12,51 @@
 /*@import "ingame/base1.css";*/
 /*@import "ingame/base2.css";*/
 
-: um bot foi criado #officerscomponent,
+#movement .fleetDetails .fleetSpeedup {
+    line-height: normal;
+    overflow: visible;
+    position: absolute;
+    white-space: nowrap;
+    z-index: 1;
+}
+
+#movement .fleetDetails.detailsOpened .fleetSpeedup {
+    left: 340px;
+    top: 2px;
+}
+
+#movement .fleetDetails.detailsClosed .fleetSpeedup {
+    left: 436px;
+    top: 3px;
+}
+
+#movement .fleetDetails.speedup-enabled.detailsOpened .destinationData {
+    left: 366px;
+    width: 166px;
+}
+
+#movement .fleetDetails.speedup-enabled.detailsClosed .destinationData {
+    left: 456px;
+    width: 164px;
+}
+
+#movement .fleetSpeedup a {
+    color: #9c0;
+    display: block;
+    font-size: 15px;
+    font-weight: bold;
+    height: 16px;
+    line-height: 16px;
+    text-align: center;
+    width: 16px;
+}
+
+#movement .fleetSpeedup a:hover {
+    color: #fff;
+    text-decoration: none;
+}
+
+#officerscomponent,
 #officerscomponent #inhalt,
 #officerscomponent .contentRS,
 #officerscomponent .mainRS {

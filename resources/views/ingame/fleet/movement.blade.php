@@ -132,6 +132,37 @@
                     return false;
                 });
 
+                $("#movement a.speedUpFleet").off('click').on('click', function (e) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+
+                    var fleetId = $(this).attr("data-fleet-id");
+                    errorBoxDecision(
+                        @json(__('t_ingame.shared.caution')),
+                        @json(__('t_ingame.fleet.speed_up_confirm')),
+                        @json(__('t_ingame.shared.yes')),
+                        @json(__('t_ingame.shared.no')),
+                        function () {
+                            $.post(@json(route('fleet.dispatch.speedup')), {
+                                fleet_mission_id: fleetId,
+                                _token: @json(csrf_token())
+                            }).done(function (data) {
+                                if (data.success) {
+                                    reloadPage();
+                                    return;
+                                }
+                                errorBoxNotify(LocalizationStrings.error, data.message || @json(__('t_ingame.fleet.speed_up_failed')));
+                            }).fail(function (xhr) {
+                                var message = xhr.responseJSON && xhr.responseJSON.message
+                                    ? xhr.responseJSON.message
+                                    : @json(__('t_ingame.fleet.speed_up_failed'));
+                                errorBoxNotify(LocalizationStrings.error, message);
+                            });
+                        }
+                    );
+                    return false;
+                });
+
                 // Federation (fleet union) overlay handler
                 $("#movement a.openOverlay[data-overlay-class='federation-layer']").off('click').on('click', function (e) {
                     e.preventDefault();
