@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use OGame\Facades\AppUtil;
 use OGame\Factories\PlanetServiceFactory;
 use OGame\Factories\PlayerServiceFactory;
 use OGame\GameMessages\BotActivity;
@@ -173,10 +174,13 @@ class BotService
                             $planetService->updateResourceProductionStats();
                             $planetService->updateResourceStorageStats();
                             $planetService->update();
-                            $produced = DB::transaction(function () use ($bot, $planetService, $planetId, $player): int {
+                            $production = DB::transaction(function () use ($bot, $planetService, $planetId, $player): array {
                                 $planet = Planet::whereKey($planetId)->lockForUpdate()->first();
                                 if ($planet === null || (int)$planet->destroyed !== 0) {
-                                    return 0;
+                                    return [
+                                        'produced' => 0,
+                                        'spent' => ['metal' => 0, 'crystal' => 0, 'deuterium' => 0],
+                                    ];
                                 }
 
                                 $planetService->setPlanet($planet);
@@ -326,9 +330,19 @@ class BotService
                                 if ($built > 0) {
                                     $planet->save();
                                 }
-                                return $built;
+
+                                $remaining = $planetService->getResources();
+                                return [
+                                    'produced' => $built,
+                                    'spent' => [
+                                        'metal' => max(0, $available->metal->get() - $remaining->metal->get()),
+                                        'crystal' => max(0, $available->crystal->get() - $remaining->crystal->get()),
+                                        'deuterium' => max(0, $available->deuterium->get() - $remaining->deuterium->get()),
+                                    ],
+                                ];
                             }, 3);
 
+                            $produced = $production['produced'];
                             if ($produced > 0) {
                                 $result['produced'] += $produced;
                                 User::whereKey($bot->id)->update([
@@ -336,17 +350,39 @@ class BotService
                                     'time' => (string)now()->timestamp,
                                 ]);
                             }
+                            $spent = $production['spent'];
+                            if (array_sum($spent) > 0) {
+                                $coordinates = sprintf('[%d:%d:%d]', $planet->galaxy, $planet->system, $planet->planet);
+                                $action = sprintf(
+                                    'Resources spent: Metal %s, Crystal %s, Deuterium %s.',
+                                    AppUtil::formatNumber($spent['metal']),
+                                    AppUtil::formatNumber($spent['crystal']),
+                                    AppUtil::formatNumber($spent['deuterium'])
+                                );
+                                Log::info('Bot resources spent', [
+                                    'bot_id' => $bot->id,
+                                    'bot_name' => $bot->username,
+                                    'coordinates' => $coordinates,
+                                    'resources_spent' => $spent,
+                                ]);
+                                $this->notifyAdmins($bot->username, $coordinates, $action);
+                            }
                         } catch (Throwable $e) {
                             Log::error('Bot production failed for planet', [
                                 'bot_id' => $bot->id,
                                 'planet_id' => $planetId,
+                                'error' => $e->getMessage(),
                                 'exception' => $e,
                             ]);
                             $result['errors'][] = 'Bot production failed.';
                         }
                     }
                 } catch (Throwable $e) {
-                    Log::error('Bot production failed', ['bot_id' => $bot->id, 'exception' => $e]);
+                    Log::error('Bot production failed', [
+                        'bot_id' => $bot->id,
+                        'error' => $e->getMessage(),
+                        'exception' => $e,
+                    ]);
                     $result['errors'][] = 'Bot production failed.';
                 }
             }
@@ -563,10 +599,22 @@ class BotService
         if ($planet === null) {
             throw new Exception('Bot planet could not be created.');
         }
+        $coordinates = sprintf('[%d:%d:%d]', $planet->galaxy, $planet->system, $planet->planet);
+        $buildingLevels = [];
+        foreach ([...ObjectService::getBuildingObjects(), ...ObjectService::getStationObjects()] as $building) {
+            $buildingLevels[] = sprintf('%s: %d', $building->title, (int)$planet->{$building->machine_name});
+        }
+        $action = "Bot created. Building levels:\n- " . implode("\n- ", $buildingLevels);
+        Log::info('Bot created', [
+            'bot_id' => $bot->id,
+            'bot_name' => $bot->username,
+            'coordinates' => $coordinates,
+            'building_levels' => $buildingLevels,
+        ]);
         $this->notifyAdmins(
             $bot->username,
-            '[' . $planet->galaxy . ':' . $planet->system . ':' . $planet->planet . ']',
-            'Bot created.'
+            $coordinates,
+            $action
         );
 
         $player = $this->playerServiceFactory->make($bot->id, true);
@@ -714,15 +762,26 @@ class BotService
     private function notifyAdmins(string $botName, string $coordinates, string $action): void
     {
         foreach (User::role('admin')->get() as $admin) {
-            $this->messageService->sendSystemMessageToPlayer(
-                $this->playerServiceFactory->make($admin->id, true),
-                BotActivity::class,
-                [
+            try {
+                $this->messageService->sendSystemMessageToPlayer(
+                    $this->playerServiceFactory->make($admin->id, true),
+                    BotActivity::class,
+                    [
+                        'bot_name' => $botName,
+                        'coordinates' => $coordinates,
+                        'action' => $action,
+                    ]
+                );
+            } catch (Throwable $e) {
+                Log::error('Bot activity notification failed', [
+                    'admin_id' => $admin->id,
                     'bot_name' => $botName,
                     'coordinates' => $coordinates,
                     'action' => $action,
-                ]
-            );
+                    'error' => $e->getMessage(),
+                    'exception' => $e,
+                ]);
+            }
         }
     }
 

@@ -3,19 +3,24 @@
 namespace Tests\Feature;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Mockery;
 use OGame\Factories\PlayerServiceFactory;
 use OGame\GameObjects\Models\Enums\GameObjectType;
 use OGame\Models\BuildingQueue;
 use OGame\Models\FleetMission;
 use OGame\Models\Highscore;
+use OGame\Models\Message;
 use OGame\Models\Planet;
 use OGame\Models\PlanetMove;
 use OGame\Models\ResearchQueue;
 use OGame\Models\UnitQueue;
 use OGame\Models\User;
 use OGame\Services\BotService;
+use OGame\Services\MessageService;
 use OGame\Services\ObjectService;
 use OGame\Services\SettingsService;
+use RuntimeException;
 use Tests\IsolatedAccountTestCase;
 
 class BotServiceTest extends IsolatedAccountTestCase
@@ -88,6 +93,80 @@ class BotServiceTest extends IsolatedAccountTestCase
         $this->assertTrue((bool)$bot->is_bot);
         $this->assertSame(5, (int)$planet->metal_mine);
         $this->assertSame(0, FleetMission::where('user_id', $bot->id)->count());
+    }
+
+    public function testBotActivityMessagesIncludeCreationLevelsAndResourceSpending(): void
+    {
+        $settings = resolve(SettingsService::class);
+        $settings->set('bot_max_count', 10);
+        $settings->set('bot_level_min', 1);
+        $settings->set('bot_level_max', 1);
+        $settings->set('registration_planet_amount', 1);
+        $settings->set('bot_attack_percentage', 0);
+        $settings->set('bot_defense_percentage', 0);
+        $settings->set('bot_research_percentage', 0);
+        $settings->set('bot_mining_percentage', 100);
+        User::findOrFail($this->currentUserId)->assignRole('admin');
+
+        $bot = resolve(BotService::class)->spawnBot();
+        $planet = Planet::where('user_id', $bot->id)->firstOrFail();
+        $coordinates = sprintf('[%d:%d:%d]', $planet->galaxy, $planet->system, $planet->planet);
+        $creationMessage = Message::where('user_id', $this->currentUserId)
+            ->where('key', 'bot_activity')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertSame($bot->username, $creationMessage->params['bot_name']);
+        $this->assertSame($coordinates, $creationMessage->params['coordinates']);
+        $this->assertStringContainsString('Building levels:', $creationMessage->params['action']);
+        foreach ([...ObjectService::getBuildingObjects(), ...ObjectService::getStationObjects()] as $building) {
+            $this->assertStringContainsString(
+                sprintf('%s: %d', $building->title, (int)$planet->{$building->machine_name}),
+                $creationMessage->params['action']
+            );
+        }
+
+        $planet->metal = 1000000;
+        $planet->crystal = 1000000;
+        $planet->deuterium = 1000000;
+        $planet->save();
+        $result = resolve(BotService::class)->forceResourceSpend();
+
+        $this->assertGreaterThan(0, $result['produced']);
+        $spendingMessage = Message::where('user_id', $this->currentUserId)
+            ->where('key', 'bot_activity')
+            ->latest('id')
+            ->firstOrFail();
+        $this->assertSame($bot->username, $spendingMessage->params['bot_name']);
+        $this->assertSame($coordinates, $spendingMessage->params['coordinates']);
+        $this->assertMatchesRegularExpression(
+            '/^Resources spent: Metal [\d,]+, Crystal [\d,]+, Deuterium [\d,]+\.$/',
+            $spendingMessage->params['action']
+        );
+    }
+
+    public function testBotActivityMessageFailureIsLoggedWithoutAbortingCreation(): void
+    {
+        $settings = resolve(SettingsService::class);
+        $settings->set('bot_max_count', 10);
+        User::findOrFail($this->currentUserId)->assignRole('admin');
+        $adminCount = User::role('admin')->count();
+        $exception = new RuntimeException('Message persistence failed.');
+        $messageService = Mockery::mock(MessageService::class);
+        $messageService->shouldReceive('sendSystemMessageToPlayer')->times($adminCount)->andThrow($exception);
+        $this->app->instance(MessageService::class, $messageService);
+        Log::spy();
+
+        $bot = resolve(BotService::class)->spawnBot();
+
+        $this->assertDatabaseHas('users', ['id' => $bot->id]);
+        Log::shouldHaveReceived('error')
+            ->times($adminCount)
+            ->with(
+                'Bot activity notification failed',
+                Mockery::on(static fn (array $context): bool => $context['error'] === $exception->getMessage()
+                    && $context['exception'] === $exception)
+            );
     }
 
     public function testSpawnedBotObjectsRespectTheirFullPrerequisiteHierarchy(): void
