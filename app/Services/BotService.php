@@ -12,6 +12,7 @@ use OGame\Factories\PlanetServiceFactory;
 use OGame\Factories\PlayerServiceFactory;
 use OGame\GameMessages\BotActivity;
 use OGame\GameObjects\Models\Abstracts\GameObject;
+use OGame\GameObjects\Models\Enums\GameObjectType;
 use OGame\GameObjects\Models\Units\UnitCollection;
 use OGame\Models\Enums\PlanetType;
 use OGame\Models\FleetMission;
@@ -480,23 +481,49 @@ class BotService
                 $planet->metal = random_int(5000, 500000);
                 $planet->crystal = random_int(3000, 300000);
                 $planet->deuterium = random_int(1000, 150000);
-                $planet->metal_mine = random_int($minLevel, $level);
-                $planet->crystal_mine = random_int($minLevel, max($minLevel, (int)($level * 0.8)));
-                $planet->deuterium_synthesizer = random_int($minLevel, max($minLevel, (int)($level * 0.6)));
-                $planet->solar_plant = random_int($minLevel, max($minLevel, $level));
-                $planet->robot_factory = random_int(1, min(10, max(1, $level)));
-                $planet->shipyard = random_int(1, min(12, max(1, (int)ceil($level / 2))));
-                $planet->research_lab = random_int(1, min(12, max(1, (int)ceil($level / 2))));
+                $objectLevels = [
+                    'metal_mine' => random_int($minLevel, $level),
+                    'crystal_mine' => random_int($minLevel, max($minLevel, (int)($level * 0.8))),
+                    'deuterium_synthesizer' => random_int($minLevel, max($minLevel, (int)($level * 0.6))),
+                    'solar_plant' => random_int($minLevel, max($minLevel, $level)),
+                    'robot_factory' => random_int(1, min(10, max(1, $level))),
+                    'shipyard' => random_int(1, min(12, max(1, (int)ceil($level / 2)))),
+                    'research_lab' => random_int(1, min(12, max(1, (int)ceil($level / 2)))),
+                ];
 
                 $shipNames = ['light_fighter', 'heavy_fighter', 'cruiser', 'battle_ship', 'bomber', 'destroyer', 'small_cargo', 'large_cargo', 'recycler'];
                 foreach ($shipNames as $shipName) {
-                    $planet->{$shipName} = random_int(0, max(1, $level * 4));
+                    $objectLevels[$shipName] = random_int(0, max(1, $level * 4));
+                }
+
+                $researchLevels = [];
+                foreach (ObjectService::getResearchObjects() as $research) {
+                    $researchLevels[$research->machine_name] = random_int(0, min($level, 12));
+                }
+
+                $generatedObjects = [
+                    ...array_keys(array_filter($objectLevels, static fn (int $objectLevel): bool => $objectLevel > 0)),
+                    ...array_keys(array_filter($researchLevels, static fn (int $researchLevel): bool => $researchLevel > 0)),
+                ];
+                foreach ($generatedObjects as $machineName) {
+                    foreach (ObjectService::getRecursiveRequirements($machineName) as $requirementName => $requiredLevel) {
+                        $requirement = ObjectService::getObjectByMachineName($requirementName);
+                        if ($requirement->type === GameObjectType::Research) {
+                            $researchLevels[$requirementName] = max($researchLevels[$requirementName] ?? 0, $requiredLevel);
+                        } else {
+                            $objectLevels[$requirementName] = max($objectLevels[$requirementName] ?? 0, $requiredLevel);
+                        }
+                    }
+                }
+
+                foreach ($objectLevels as $machineName => $objectLevel) {
+                    $planet->{$machineName} = $objectLevel;
                 }
                 $planet->save();
 
                 $player = $this->playerServiceFactory->make($bot->id, true);
-                foreach (ObjectService::getResearchObjects() as $research) {
-                    $player->setResearchLevel($research->machine_name, random_int(0, min($level, 12)));
+                foreach ($researchLevels as $machineName => $researchLevel) {
+                    $player->setResearchLevel($machineName, $researchLevel);
                 }
 
                 return $bot;

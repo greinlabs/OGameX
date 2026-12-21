@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use Illuminate\Support\Facades\DB;
 use OGame\Factories\PlayerServiceFactory;
+use OGame\GameObjects\Models\Enums\GameObjectType;
 use OGame\Models\BuildingQueue;
 use OGame\Models\FleetMission;
 use OGame\Models\Planet;
@@ -86,6 +87,31 @@ class BotServiceTest extends IsolatedAccountTestCase
         $this->assertTrue((bool)$bot->is_bot);
         $this->assertSame(5, (int)$planet->metal_mine);
         $this->assertSame(0, FleetMission::where('user_id', $bot->id)->count());
+    }
+
+    public function testSpawnedBotObjectsRespectTheirFullPrerequisiteHierarchy(): void
+    {
+        $settings = resolve(SettingsService::class);
+        $settings->set('bot_max_count', 10);
+        $settings->set('bot_level_min', 15);
+        $settings->set('bot_level_max', 15);
+
+        $bot = resolve(BotService::class)->spawnBot();
+        $player = resolve(PlayerServiceFactory::class)->make($bot->id, true);
+        $planetService = $player->planets->current();
+
+        foreach (ObjectService::getObjects() as $object) {
+            $level = $object->type === GameObjectType::Research
+                ? $player->getResearchLevel($object->machine_name)
+                : $planetService->getObjectLevel($object->machine_name);
+
+            if ($level > 0) {
+                $this->assertTrue(
+                    ObjectService::objectRequirementsMetRecursively($object->machine_name, $planetService),
+                    sprintf('Bot has %s at level/amount %d without its full prerequisite chain.', $object->machine_name, $level)
+                );
+            }
+        }
     }
 
     public function testSpawnScheduleRunsWithoutRunningTheAttackSchedule(): void
