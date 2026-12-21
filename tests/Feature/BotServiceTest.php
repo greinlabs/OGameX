@@ -205,9 +205,14 @@ class BotServiceTest extends IsolatedAccountTestCase
 
         $this->assertGreaterThan(0, $result['produced']);
         $this->assertSame([], $result['errors']);
-        $this->assertLessThan($before['metal'], $planet->metal);
-        $this->assertLessThan($before['crystal'], $planet->crystal);
-        $this->assertLessThan($before['deuterium'], $planet->deuterium);
+        $this->assertTrue(
+            $planet->metal < $before['metal']
+            || $planet->crystal < $before['crystal']
+            || $planet->deuterium < $before['deuterium']
+        );
+        $this->assertGreaterThanOrEqual(50000, $planet->metal);
+        $this->assertGreaterThanOrEqual(50000, $planet->crystal);
+        $this->assertGreaterThanOrEqual(50000, $planet->deuterium);
     }
 
     public function testProductionUsesSeparateAttackAndDefenseAllocations(): void
@@ -347,13 +352,52 @@ class BotServiceTest extends IsolatedAccountTestCase
         $planet->refresh();
 
         $this->assertSame([], $result['errors']);
-        $this->assertGreaterThan(0, $result['produced']);
+        $this->assertGreaterThan(0, $result['produced'], json_encode([
+            'planet' => $planet->only(['metal', 'crystal', 'deuterium', 'metal_production', 'crystal_production', 'deuterium_production']),
+            'fields' => $planet->only(['metal_mine', 'crystal_mine', 'deuterium_synthesizer', 'solar_plant']),
+            'queue' => BuildingQueue::where('planet_id', $planet->id)->get()->toArray(),
+        ]));
         $this->assertSame($beforeLevels['metal_mine'], $planet->metal_mine);
         $this->assertSame($beforeLevels['crystal_mine'], $planet->crystal_mine);
         $this->assertSame($beforeLevels['deuterium_synthesizer'], $planet->deuterium_synthesizer);
         $this->assertGreaterThan(0, BuildingQueue::where('planet_id', $planet->id)
             ->where('processed', 0)
             ->count());
+    }
+
+    public function testForcedSpendingUpdatesBotResourcesBeforeChoosingAnInvestment(): void
+    {
+        $settings = resolve(SettingsService::class);
+        $settings->set('bot_max_count', 10);
+        $settings->set('bot_attack_percentage', 0);
+        $settings->set('bot_defense_percentage', 0);
+        $settings->set('bot_research_percentage', 0);
+        $settings->set('bot_mining_percentage', 100);
+        $settings->set('registration_planet_amount', 1);
+
+        $bot = resolve(BotService::class)->spawnBot();
+        $planet = Planet::where('user_id', $bot->id)->firstOrFail();
+        $planet->metal_mine = 1;
+        $planet->crystal_mine = 1;
+        $planet->deuterium_synthesizer = 1;
+        $planet->solar_plant = 20;
+        $planet->metal = 0;
+        $planet->crystal = 0;
+        $planet->deuterium = 0;
+        $planet->time_last_update = (int)now()->subDays(30)->timestamp;
+        $planet->save();
+
+        $result = resolve(BotService::class)->forceResourceSpend();
+        $planet->refresh();
+
+        $this->assertSame([], $result['errors']);
+        $this->assertGreaterThan(0, $result['produced']);
+        $this->assertTrue(
+            $planet->metal_mine > 1
+            || $planet->crystal_mine > 1
+            || $planet->deuterium_synthesizer > 1
+            || BuildingQueue::where('planet_id', $planet->id)->where('processed', 0)->exists()
+        );
     }
 
     public function testRandomResourcesCanBeGrantedToAllBotPlanets(): void

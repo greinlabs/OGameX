@@ -153,7 +153,10 @@ class BotSettingsController extends OGameController
         try {
             $result = $botService->forceResourceSpend();
             if ($result['errors'] !== []) {
-                return redirect()->route('admin.botsettings.index')->with('error', 'Bot resource spending could not be completed.');
+                return redirect()->route('admin.botsettings.index')->with(
+                    'error',
+                    'Bot resource spending could not be completed: ' . implode(' ', array_unique($result['errors']))
+                );
             }
             if ($result['produced'] === 0) {
                 return redirect()->route('admin.botsettings.index')->with(

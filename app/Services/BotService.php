@@ -40,7 +40,7 @@ class BotService
     public function runScheduledCycle(): array
     {
         $result = ['spawned' => 0, 'attacks' => 0, 'produced' => 0, 'errors' => []];
-        $now = now()->timestamp;
+        $now = (int)now()->timestamp;
         $cycleLock = Cache::lock('ogamex-bot-cycle', 300);
         if (!$cycleLock->get()) {
             $result['errors'][] = 'Bot cycle is already running.';
@@ -101,9 +101,11 @@ class BotService
                 $productionResult = $this->produceForBots();
                 $result['produced'] = $productionResult['produced'];
                 $result['errors'] = [...$result['errors'], ...$productionResult['errors']];
-                if ($productionResult['errors'] === []) {
-                    $this->settingsService->set('bot_last_production_at', $now);
-                }
+                $retryDelay = min($productionInterval, 3600);
+                $lastProductionAt = $productionResult['errors'] === [] && $productionResult['produced'] > 0
+                    ? $now
+                    : $now - $productionInterval + $retryDelay;
+                $this->settingsService->set('bot_last_production_at', $lastProductionAt);
             }
         } finally {
             $cycleLock->release();
@@ -161,86 +163,103 @@ class BotService
                     $player = $this->playerServiceFactory->make($bot->id, true);
                     foreach ($player->planets->allPlanets() as $planetService) {
                         $planetId = $planetService->getPlanetId();
-                        $produced = DB::transaction(function () use ($bot, $planetService, $planetId, $player): int {
-                            $planet = Planet::whereKey($planetId)->lockForUpdate()->first();
+                        try {
+                            $planet = Planet::whereKey($planetId)->first();
                             if ($planet === null || (int)$planet->destroyed !== 0) {
-                                return 0;
+                                continue;
                             }
 
                             $planetService->setPlanet($planet);
-                            $available = $planetService->getResources();
-                            $legacyMilitaryPercentage = (int)$this->settingsService->get('bot_attack_defense_percentage', 30);
-                            $attackPercentage = min(100, max(0, (int)$this->settingsService->get('bot_attack_percentage', $legacyMilitaryPercentage)));
-                            $defensePercentage = min(100, max(0, (int)$this->settingsService->get('bot_defense_percentage', 0)));
-                            $researchPercentage = min(100, max(0, (int)$this->settingsService->get('bot_research_percentage', 10)));
-                            $miningPercentage = min(100, max(0, (int)$this->settingsService->get('bot_mining_percentage', 10)));
-                            $built = 0;
-                            foreach ([
-                                [ObjectService::getShipObjects(), $attackPercentage],
-                                [ObjectService::getDefenseObjects(), $defensePercentage],
-                            ] as [$objects, $percentage]) {
-                                $budget = new Resources(
-                                    floor($available->metal->get() * ($percentage / 100)),
-                                    floor($available->crystal->get() * ($percentage / 100)),
-                                    floor($available->deuterium->get() * ($percentage / 100))
-                                );
-                                $objects = array_values(array_filter(
-                                    $objects,
-                                    fn (GameObject $object): bool => ObjectService::objectRequirementsMetRecursively($object->machine_name, $planetService)
-                                        && ObjectService::objectCharacterClassMet($object->machine_name, $planetService)
-                                ));
-                                shuffle($objects);
+                            $planetService->updateResourceProductionStats();
+                            $planetService->updateResourceStorageStats();
+                            $planetService->update();
+                            $produced = DB::transaction(function () use ($bot, $planetService, $planetId, $player): int {
+                                $planet = Planet::whereKey($planetId)->lockForUpdate()->first();
+                                if ($planet === null || (int)$planet->destroyed !== 0) {
+                                    return 0;
+                                }
 
-                                foreach ($objects as $object) {
-                                    $price = $object->price->resources;
-                                    $amount = $this->getAffordableUnitCount($budget, $price);
-                                    if ($amount < 1) {
-                                        continue;
-                                    }
+                                $planetService->setPlanet($planet);
+                                $available = $planetService->getResources();
+                                $legacyMilitaryPercentage = (int)$this->settingsService->get('bot_attack_defense_percentage', 30);
+                                $attackPercentage = min(100, max(0, (int)$this->settingsService->get('bot_attack_percentage', $legacyMilitaryPercentage)));
+                                $defensePercentage = min(100, max(0, (int)$this->settingsService->get('bot_defense_percentage', 0)));
+                                $researchPercentage = min(100, max(0, (int)$this->settingsService->get('bot_research_percentage', 10)));
+                                $miningPercentage = min(100, max(0, (int)$this->settingsService->get('bot_mining_percentage', 10)));
+                                $built = 0;
+                                foreach ([
+                                    [ObjectService::getShipObjects(), $attackPercentage],
+                                    [ObjectService::getDefenseObjects(), $defensePercentage],
+                                ] as [$objects, $percentage]) {
+                                    $budget = new Resources(
+                                        floor($available->metal->get() * ($percentage / 100)),
+                                        floor($available->crystal->get() * ($percentage / 100)),
+                                        floor($available->deuterium->get() * ($percentage / 100))
+                                    );
+                                    $objects = array_values(array_filter(
+                                        $objects,
+                                        fn (GameObject $object): bool => ObjectService::objectRequirementsMetRecursively($object->machine_name, $planetService)
+                                            && ObjectService::objectCharacterClassMet($object->machine_name, $planetService)
+                                    ));
+                                    shuffle($objects);
 
-                                    $amount = random_int(max(1, (int)ceil($amount * 0.75)), $amount);
-                                    try {
-                                        $queuedAmount = resolve(UnitQueueService::class)->add($planetService, $object->id, $amount);
-                                        if ($queuedAmount > 0) {
-                                            $queuedCost = new Resources(
-                                                $price->metal->get() * $queuedAmount,
-                                                $price->crystal->get() * $queuedAmount,
-                                                $price->deuterium->get() * $queuedAmount
-                                            );
-                                            $budget->metal->set($budget->metal->get() - $queuedCost->metal->get());
-                                            $budget->crystal->set($budget->crystal->get() - $queuedCost->crystal->get());
-                                            $budget->deuterium->set($budget->deuterium->get() - $queuedCost->deuterium->get());
-                                            $built += $queuedAmount;
+                                    foreach ($objects as $object) {
+                                        $price = $object->price->resources;
+                                        $amount = $this->getAffordableUnitCount($budget, $price);
+                                        if ($amount < 1) {
+                                            continue;
                                         }
-                                    } catch (Throwable $e) {
-                                        Log::warning('Bot unit production could not be queued', [
-                                            'bot_id' => $bot->id,
-                                            'planet_id' => $planetId,
-                                            'object' => $object->machine_name,
-                                            'exception' => $e,
-                                        ]);
+
+                                        $amount = random_int(max(1, (int)ceil($amount * 0.75)), $amount);
+                                        try {
+                                            $queuedAmount = resolve(UnitQueueService::class)->add($planetService, $object->id, $amount);
+                                            if ($queuedAmount > 0) {
+                                                $queuedCost = new Resources(
+                                                    $price->metal->get() * $queuedAmount,
+                                                    $price->crystal->get() * $queuedAmount,
+                                                    $price->deuterium->get() * $queuedAmount
+                                                );
+                                                $budget->metal->set($budget->metal->get() - $queuedCost->metal->get());
+                                                $budget->crystal->set($budget->crystal->get() - $queuedCost->crystal->get());
+                                                $budget->deuterium->set($budget->deuterium->get() - $queuedCost->deuterium->get());
+                                                $built += $queuedAmount;
+                                            }
+                                        } catch (Throwable $e) {
+                                            Log::warning('Bot unit production could not be queued', [
+                                                'bot_id' => $bot->id,
+                                                'planet_id' => $planetId,
+                                                'object' => $object->machine_name,
+                                                'exception' => $e,
+                                            ]);
+                                        }
                                     }
                                 }
-                            }
 
-                            if ($miningPercentage > 0 || $researchPercentage > 0) {
-                                $miningCostMetal = floor($available->metal->get() * ($miningPercentage / 100));
-                                $miningCostCrystal = floor($available->crystal->get() * ($miningPercentage / 100));
-                                $miningCostDeuterium = floor($available->deuterium->get() * ($miningPercentage / 100));
-
-                                if ($miningPercentage > 0
-                                    && $planet->metal >= $miningCostMetal
-                                    && $planet->crystal >= $miningCostCrystal
-                                    && $planet->deuterium >= $miningCostDeuterium) {
+                                if ($miningPercentage > 0) {
+                                    $miningBudget = new Resources(
+                                        floor($available->metal->get() * ($miningPercentage / 100)),
+                                        floor($available->crystal->get() * ($miningPercentage / 100)),
+                                        floor($available->deuterium->get() * ($miningPercentage / 100))
+                                    );
                                     $mineFields = ['metal_mine', 'crystal_mine', 'deuterium_synthesizer'];
                                     shuffle($mineFields);
                                     foreach ($mineFields as $mineField) {
                                         $buildingQueue = resolve(BuildingQueueService::class);
-                                        $queueCountBefore = $buildingQueue->retrieveQueueItems($planetService)
-                                            ->where('object_id', ObjectService::getObjectByMachineName($mineField)->id)
-                                            ->count();
+                                        $mine = ObjectService::getObjectByMachineName($mineField);
+                                        $queueItems = $buildingQueue->retrieveQueueItems($planetService);
+                                        $levelAfterQueue = $planetService->getObjectLevel($mineField);
+                                        foreach ($queueItems as $queueItem) {
+                                            if (ObjectService::getObjectById($queueItem->object_id)->machine_name === $mineField) {
+                                                $levelAfterQueue = $queueItem->object_level_target;
+                                            }
+                                        }
+                                        $minePrice = ObjectService::getObjectRawPrice($mineField, $levelAfterQueue + 1);
+                                        if ($this->getAffordableUnitCount($miningBudget, $minePrice) < 1) {
+                                            continue;
+                                        }
+
+                                        $queueCountBefore = $queueItems->where('object_id', $mine->id)->count();
                                         try {
-                                            $mine = ObjectService::getObjectByMachineName($mineField);
                                             if (!ObjectService::objectRequirementsMetRecursively($mineField, $planetService)) {
                                                 continue;
                                             }
@@ -263,14 +282,12 @@ class BotService
                                     }
                                 }
 
-                                $researchCostMetal = floor($available->metal->get() * ($researchPercentage / 100));
-                                $researchCostCrystal = floor($available->crystal->get() * ($researchPercentage / 100));
-                                $researchCostDeuterium = floor($available->deuterium->get() * ($researchPercentage / 100));
-
-                                if ($researchPercentage > 0
-                                    && $planet->metal >= $researchCostMetal
-                                    && $planet->crystal >= $researchCostCrystal
-                                    && $planet->deuterium >= $researchCostDeuterium) {
+                                if ($researchPercentage > 0) {
+                                    $researchBudget = new Resources(
+                                        floor($available->metal->get() * ($researchPercentage / 100)),
+                                        floor($available->crystal->get() * ($researchPercentage / 100)),
+                                        floor($available->deuterium->get() * ($researchPercentage / 100))
+                                    );
                                     $researchObjects = array_values(array_filter(
                                         ObjectService::getResearchObjects(),
                                         fn (GameObject $research): bool => ObjectService::objectRequirementsMetRecursively(
@@ -278,43 +295,54 @@ class BotService
                                             $planetService
                                         )
                                     ));
-                                    if ($researchObjects !== []) {
-                                        shuffle($researchObjects);
-                                        $researchQueue = resolve(ResearchQueueService::class);
-                                        foreach ($researchObjects as $research) {
-                                            $queueCountBefore = $researchQueue->activeResearchQueueItemCount($player, $research->id);
-                                            try {
-                                                $researchQueue->add($player, $planetService, $research->id);
-                                                $queueCountAfter = $researchQueue->activeResearchQueueItemCount($player, $research->id);
-                                                if ($queueCountAfter > $queueCountBefore) {
-                                                    $built++;
-                                                    break;
-                                                }
-                                            } catch (Throwable $e) {
-                                                Log::warning('Bot research could not be queued', [
-                                                    'bot_id' => $bot->id,
-                                                    'planet_id' => $planetId,
-                                                    'object' => $research->machine_name,
-                                                    'exception' => $e,
-                                                ]);
+                                    shuffle($researchObjects);
+                                    $researchQueue = resolve(ResearchQueueService::class);
+                                    foreach ($researchObjects as $research) {
+                                        $queueCountBefore = $researchQueue->activeResearchQueueItemCount($player, $research->id);
+                                        $nextLevel = $player->getResearchLevel($research->machine_name) + $queueCountBefore + 1;
+                                        $researchPrice = ObjectService::getObjectRawPrice($research->machine_name, $nextLevel);
+                                        if ($this->getAffordableUnitCount($researchBudget, $researchPrice) < 1) {
+                                            continue;
+                                        }
+
+                                        try {
+                                            $researchQueue->add($player, $planetService, $research->id);
+                                            $queueCountAfter = $researchQueue->activeResearchQueueItemCount($player, $research->id);
+                                            if ($queueCountAfter > $queueCountBefore) {
+                                                $built++;
+                                                break;
                                             }
+                                        } catch (Throwable $e) {
+                                            Log::warning('Bot research could not be queued', [
+                                                'bot_id' => $bot->id,
+                                                'planet_id' => $planetId,
+                                                'object' => $research->machine_name,
+                                                'exception' => $e,
+                                            ]);
                                         }
                                     }
                                 }
-                            }
 
-                            if ($built > 0) {
-                                $planet->save();
-                            }
-                            return $built;
-                        });
+                                if ($built > 0) {
+                                    $planet->save();
+                                }
+                                return $built;
+                            }, 3);
 
-                        if ($produced > 0) {
-                            $result['produced'] += $produced;
-                            User::whereKey($bot->id)->update([
-                                'bot_last_action_at' => now(),
-                                'time' => (string)now()->timestamp,
+                            if ($produced > 0) {
+                                $result['produced'] += $produced;
+                                User::whereKey($bot->id)->update([
+                                    'bot_last_action_at' => now(),
+                                    'time' => (string)now()->timestamp,
+                                ]);
+                            }
+                        } catch (Throwable $e) {
+                            Log::error('Bot production failed for planet', [
+                                'bot_id' => $bot->id,
+                                'planet_id' => $planetId,
+                                'exception' => $e,
                             ]);
+                            $result['errors'][] = 'Bot production failed.';
                         }
                     }
                 } catch (Throwable $e) {

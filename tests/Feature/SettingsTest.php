@@ -70,6 +70,13 @@ class SettingsTest extends TestCase
         $this->assertEquals($random_value, $get_value);
     }
 
+    public function testSettingsGetPreservesConfiguredZeroInsteadOfUsingDefault(): void
+    {
+        $this->settingsService->set('zero_setting_test', 0);
+
+        $this->assertSame('0', $this->settingsService->get('zero_setting_test', 75));
+    }
+
     /**
      * Check that attack block helper methods reflect the configured timestamp.
      */

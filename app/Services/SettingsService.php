@@ -59,12 +59,12 @@ class SettingsService
             $this->loadFromDatabase();
         }
 
-        // If it doesn't exist, return default.
-        if (empty($this->settings[$key])) {
+        $setting = $this->settings[$key] ?? null;
+        if ($setting === null || $setting->value === '') {
             return (string)$default;
         }
 
-        return $this->settings[$key]->value;
+        return $setting->value;
     }
 
     /**
