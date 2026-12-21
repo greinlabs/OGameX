@@ -7,6 +7,7 @@ use OGame\Factories\PlayerServiceFactory;
 use OGame\GameObjects\Models\Enums\GameObjectType;
 use OGame\Models\BuildingQueue;
 use OGame\Models\FleetMission;
+use OGame\Models\Highscore;
 use OGame\Models\Planet;
 use OGame\Models\PlanetMove;
 use OGame\Models\ResearchQueue;
@@ -112,6 +113,46 @@ class BotServiceTest extends IsolatedAccountTestCase
                 );
             }
         }
+    }
+
+    public function testFirstScheduledAttackRoundLaunchesImmediatelyWhenChanceIsGuaranteed(): void
+    {
+        $settings = resolve(SettingsService::class);
+        $settings->set('bot_max_count', 10);
+        $settings->set('bot_attack_enabled', 1);
+        $settings->set('bot_attack_interval_days', 1);
+        $settings->set('bot_attack_chance', 100);
+        $settings->set('bot_last_attack_at', '');
+        $settings->set('bot_last_production_at', now()->timestamp);
+
+        $bot = resolve(BotService::class)->spawnBot();
+        $botPlanet = Planet::where('user_id', $bot->id)->firstOrFail();
+        $targetPlanet = Planet::findOrFail($this->currentPlanetId);
+        $botPlanet->galaxy = $targetPlanet->galaxy;
+        $botPlanet->system = $targetPlanet->system;
+        $botPlanet->planet = $targetPlanet->planet === 1 ? 2 : 1;
+        foreach (ObjectService::getShipObjects() as $ship) {
+            $botPlanet->{$ship->machine_name} = 0;
+        }
+        $botPlanet->large_cargo = 1;
+        $botPlanet->deuterium = 1000000;
+        $botPlanet->save();
+        Planet::where('user_id', $this->currentUserId)
+            ->where('id', '!=', $this->currentPlanetId)
+            ->update(['destroyed' => now()->timestamp]);
+
+        $botScore = (int)Highscore::where('player_id', $bot->id)->value('general');
+        Highscore::updateOrCreate(
+            ['player_id' => $this->currentUserId],
+            ['general' => max(1, $botScore), 'economy' => 0, 'research' => 0, 'military' => 0]
+        );
+
+        $this->assertSame('1', $settings->get('bot_attack_enabled'));
+        $this->assertSame('100', $settings->get('bot_attack_chance'));
+        $result = resolve(BotService::class)->runScheduledCycle();
+
+        $this->assertSame(1, $result['attacks'], json_encode($result));
+        $this->assertSame(1, FleetMission::where('user_id', $bot->id)->where('mission_type', 1)->count());
     }
 
     public function testSpawnScheduleRunsWithoutRunningTheAttackSchedule(): void

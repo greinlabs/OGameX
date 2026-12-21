@@ -81,7 +81,7 @@ class ServerSettingsController extends OGameController
             'bot_max_count' => (int)$settingsService->get('bot_max_count', 20),
             'bot_inactive_days' => (int)$settingsService->get('bot_inactive_days', 90),
             'bot_attack_enabled' => (bool)(int)$settingsService->get('bot_attack_enabled', 1),
-            'bot_attack_interval' => (int)$settingsService->get('bot_attack_interval', 604800),
+            'bot_attack_interval' => (int)$settingsService->get('bot_attack_interval', 86400),
             'bot_attack_chance' => (int)$settingsService->get('bot_attack_chance', 75),
             'bot_level_min' => (int)$settingsService->get('bot_level_min', 3),
             'bot_level_max' => (int)$settingsService->get('bot_level_max', 25),

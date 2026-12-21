@@ -69,18 +69,15 @@ class BotService
                 }
             }
 
-            $lastAttackSetting = $this->settingsService->get('bot_last_attack_at', '');
-            $lastAttack = $lastAttackSetting === '' ? $now : (int)$lastAttackSetting;
-            if ($lastAttackSetting === '') {
-                $this->settingsService->set('bot_last_attack_at', $now);
-            }
             $attackIntervalDays = (int)$this->settingsService->get('bot_attack_interval_days', 0);
-            $attackInterval = $attackIntervalDays > 0
+            $attackInterval = max(60, $attackIntervalDays > 0
                 ? $attackIntervalDays * 86400
-                : (int)$this->settingsService->get('bot_attack_interval', 604800);
+                : (int)$this->settingsService->get('bot_attack_interval', 86400));
+            $lastAttackSetting = $this->settingsService->get('bot_last_attack_at', '');
+            $lastAttack = $lastAttackSetting === '' ? $now - $attackInterval : (int)$lastAttackSetting;
             if (
                 (bool)(int)$this->settingsService->get('bot_attack_enabled', 1)
-                && ($now - $lastAttack) >= max(60, $attackInterval)
+                && ($now - $lastAttack) >= $attackInterval
             ) {
                 $attackResult = $this->runAttackRound();
                 $result['attacks'] = $attackResult['attacks'];
@@ -590,25 +587,6 @@ class BotService
                 ->get()
                 ->keyBy('id');
 
-            $target = null;
-            foreach ($candidates as $candidate) {
-                $targetUser = $targetUsers->get($candidate->user_id);
-                if ($targetUser === null || (bool)$targetUser->vacation_mode) {
-                    continue;
-                }
-
-                $targetPlayer = $this->playerServiceFactory->make($targetUser->id, true);
-                if ($targetPlayer->isNewbie($player) || $targetPlayer->isStrong($player)) {
-                    continue;
-                }
-
-                $target = $candidate;
-                break;
-            }
-            if ($target === null) {
-                return null;
-            }
-
             $units = new UnitCollection();
             foreach (ObjectService::getShipObjects() as $ship) {
                 if ($ship->machine_name === 'solar_satellite') {
@@ -623,9 +601,38 @@ class BotService
                 return null;
             }
 
+            $fuelCapacity = $units->getTotalFuelCapacity($player);
+            $availableDeuterium = $originPlanet->getResources()->deuterium->get();
+            $target = null;
+            $targetCoordinate = null;
+            foreach ($candidates as $candidate) {
+                $targetUser = $targetUsers->get($candidate->user_id);
+                if ($targetUser === null || (bool)$targetUser->vacation_mode) {
+                    continue;
+                }
+
+                $targetPlayer = $this->playerServiceFactory->make($targetUser->id, true);
+                if ($targetPlayer->isNewbie($player) || $targetPlayer->isStrong($player)) {
+                    continue;
+                }
+
+                $coordinate = new Coordinate($candidate->galaxy, $candidate->system, $candidate->planet);
+                $consumption = $this->fleetMissionService->calculateConsumption($originPlanet, $units, $coordinate, 0, 100);
+                if ($consumption > $fuelCapacity || $consumption > $availableDeuterium) {
+                    continue;
+                }
+
+                $target = $candidate;
+                $targetCoordinate = $coordinate;
+                break;
+            }
+            if ($target === null || $targetCoordinate === null) {
+                return null;
+            }
+
             $mission = $this->fleetMissionService->createNewFromPlanet(
                 $originPlanet,
-                new Coordinate($target->galaxy, $target->system, $target->planet),
+                $targetCoordinate,
                 PlanetType::Planet,
                 1,
                 $units,

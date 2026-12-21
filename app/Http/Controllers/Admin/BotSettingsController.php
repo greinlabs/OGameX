@@ -27,7 +27,7 @@ class BotSettingsController extends OGameController
             ->groupBy('user_id');
 
         $spawnSeconds = (int)$settingsService->get('bot_spawn_interval', 604800);
-        $attackSeconds = (int)$settingsService->get('bot_attack_interval', 604800);
+        $attackSeconds = (int)$settingsService->get('bot_attack_interval', 86400);
         $productionSeconds = (int)$settingsService->get('bot_production_interval', 259200);
         $legacyProductionDays = (int)$settingsService->get('bot_resource_spend_interval_days', 0);
         $legacyGrantMin = (int)$settingsService->get('bot_resource_grant_min', 3000);
@@ -89,7 +89,7 @@ class BotSettingsController extends OGameController
         ]);
 
         $spawnDays = (int)request('bot_spawn_interval_days', 7);
-        $attackDays = (int)request('bot_attack_interval_days', 3);
+        $attackDays = (int)request('bot_attack_interval_days', 1);
         $productionHours = (int)request('bot_resource_spend_interval_hours', 72);
 
         $settingsService->set('bot_spawn_enabled', request('bot_spawn_enabled', 0));
