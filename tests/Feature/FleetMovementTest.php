@@ -155,7 +155,7 @@ class FleetMovementTest extends FleetDispatchTestCase
     /**
      * Test that recall button is shown for active missions.
      */
-    public function testFleetMovementShowsRecallButton(): void
+    public function testFleetMovementShowsSpeedUpButtonForOwnedMissionsInTransit(): void
     {
         $this->basicSetup();
 
@@ -171,10 +171,51 @@ class FleetMovementTest extends FleetDispatchTestCase
         $response = $this->get('/fleet/movement');
         $response->assertStatus(200);
 
-        // Should show recall button
-        $response->assertSee('recallFleet', false);
-        $response->assertSee('speedUpFleet', false);
+        $response->assertSee('class="icon_link tooltipHTML recallFleet', false);
+        $response->assertSee('class="tooltip speedUpFleet', false);
         $response->assertSee(__('t_ingame.fleet.speed_up'));
+    }
+
+    public function testFleetMovementDoesNotShowFleetControlsForIncomingEnemyMissions(): void
+    {
+        $foreignPlanet = $this->createForeignPlanet();
+        $foreignPlayer = $foreignPlanet->getPlayer();
+        $this->assertNotNull($foreignPlayer);
+
+        $origin = $foreignPlanet->getPlanetCoordinates();
+        $destination = $this->planetService->getPlanetCoordinates();
+        $mission = new FleetMission();
+        $mission->user_id = $foreignPlayer->getId();
+        $mission->planet_id_from = $foreignPlanet->getPlanetId();
+        $mission->planet_id_to = $this->planetService->getPlanetId();
+        $mission->galaxy_from = $origin->galaxy;
+        $mission->system_from = $origin->system;
+        $mission->position_from = $origin->position;
+        $mission->type_from = PlanetType::Planet->value;
+        $mission->galaxy_to = $destination->galaxy;
+        $mission->system_to = $destination->system;
+        $mission->position_to = $destination->position;
+        $mission->type_to = PlanetType::Planet->value;
+        $mission->mission_type = 1;
+        $mission->time_departure = now()->timestamp;
+        $mission->time_arrival = now()->addHour()->timestamp;
+        $mission->processed = 0;
+        $mission->processed_hold = 0;
+        $mission->canceled = 0;
+        $mission->light_fighter = 1;
+        $mission->save();
+
+        $response = $this->get('/fleet/movement');
+        $response->assertOk();
+
+        $response->assertDontSee(
+            'class="icon_link tooltipHTML recallFleet" data-fleet-id="' . $mission->id . '"',
+            false
+        );
+        $response->assertDontSee(
+            'class="tooltip speedUpFleet" data-fleet-id="' . $mission->id . '"',
+            false
+        );
     }
 
     /**

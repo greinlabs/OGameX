@@ -224,8 +224,9 @@ class FleetController extends OGameController
             // Missile attacks (mission type 10) cannot be recalled.
             // Planet relocation ship transfers (deployment to self) cannot be recalled.
             $isRelocationTransfer = ($row->mission_type === 4 && $row->planet_id_from === $row->planet_id_to);
-            $eventRowViewModel->is_recallable = ($row->mission_type !== 10 && !$isRelocationTransfer);
-            $eventRowViewModel->can_speed_up = $row->user_id === $player->getId() && $row->isSpeedupEligibleAt(time());
+            $isOwnedMission = (int)$row->user_id === $player->getId();
+            $eventRowViewModel->is_recallable = $isOwnedMission && $row->mission_type !== 10 && !$isRelocationTransfer;
+            $eventRowViewModel->can_speed_up = $isOwnedMission && $row->isSpeedupEligibleAt((int)now()->timestamp);
 
             // Track union membership for ACS Attack grouping
             $eventRowViewModel->union_id = $row->union_id;
