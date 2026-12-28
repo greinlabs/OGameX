@@ -163,6 +163,10 @@ class FleetMovementTest extends FleetDispatchTestCase
         $unitCollection = new UnitCollection();
         $unitCollection->addUnit(ObjectService::getUnitObjectByMachineName('small_cargo'), 1);
         $this->sendMissionToSecondPlanet($unitCollection, new Resources(100, 100, 0, 0));
+        $mission = FleetMission::query()->where('user_id', $this->currentUserId)->latest('id')->firstOrFail();
+        $mission->time_departure = time() - 60;
+        $mission->time_arrival = time() + 3600;
+        $mission->save();
 
         $response = $this->get('/fleet/movement');
         $response->assertStatus(200);
@@ -170,6 +174,7 @@ class FleetMovementTest extends FleetDispatchTestCase
         // Should show recall button
         $response->assertSee('recallFleet', false);
         $response->assertSee('speedUpFleet', false);
+        $response->assertSee(__('t_ingame.fleet.speed_up'));
     }
 
     /**

@@ -21,39 +21,45 @@
 }
 
 #movement .fleetDetails.detailsOpened .fleetSpeedup {
-    left: 340px;
+    left: 338px;
     top: 2px;
 }
 
 #movement .fleetDetails.detailsClosed .fleetSpeedup {
-    left: 436px;
+    left: 434px;
     top: 3px;
 }
 
 #movement .fleetDetails.speedup-enabled.detailsOpened .destinationData {
-    left: 366px;
-    width: 166px;
+    left: 401px;
+    width: 131px;
 }
 
 #movement .fleetDetails.speedup-enabled.detailsClosed .destinationData {
-    left: 456px;
-    width: 164px;
+    left: 497px;
+    width: 123px;
 }
 
 #movement .fleetSpeedup a {
     color: #9c0;
+    cursor: pointer;
     display: block;
-    font-size: 15px;
+    font-size: 9px;
     font-weight: bold;
     height: 16px;
     line-height: 16px;
-    text-align: center;
-    width: 16px;
+    text-align: left;
+    width: 62px;
 }
 
 #movement .fleetSpeedup a:hover {
     color: #fff;
     text-decoration: none;
+}
+
+#movement .fleetSpeedup a:focus-visible {
+    outline: 1px solid #9c0;
+    outline-offset: 2px;
 }
 
 #rechts #norm .planet-field-count {

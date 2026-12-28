@@ -61,9 +61,9 @@ if ($fleet_event->is_return_trip) {
     @endif
     @if ($fleet_event->can_speed_up)
         <span class="fleetSpeedup">
-            <a class="tooltip speedUpFleet" data-fleet-id="{{ $fleet_event->id }}"
+            <a href="#" class="tooltip speedUpFleet" data-fleet-id="{{ $fleet_event->id }}"
                aria-label="{{ __('t_ingame.fleet.speed_up') }}"
-               title="{{ __('t_ingame.fleet.speed_up_tooltip') }}">&#187;</a>
+               title="{{ __('t_ingame.fleet.speed_up_tooltip') }}">{{ __('t_ingame.fleet.speed_up') }}</a>
         </span>
     @endif
 
