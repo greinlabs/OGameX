@@ -246,6 +246,45 @@
                                 </div>
                             </form>
 
+                            <p class="box_highlight textCenter no_buddies">{{ __('t_ingame.admin.dev_set_fields') }}</p>
+                            <form action="{{ route('admin.developershortcuts.update-fields') }}" method="post">
+                                {{ csrf_field() }}
+                                <div class="group bborder" style="display: block;">
+                                    <div class="fieldwrapper">
+                                        <label class="styled textBeefy" for="fields_planet_id">
+                                            {{ __('t_ingame.admin.dev_set_fields_body') }}
+                                        </label>
+                                        <div class="thefield">
+                                            <select id="fields_planet_id" name="planet_id" class="textInput" required style="width: 100%; max-width: 500px;">
+                                                <option value="">{{ __('t_ingame.admin.dev_grant_moon_select') }}</option>
+                                                @foreach ($celestialBodies as $celestialBody)
+                                                    <option value="{{ $celestialBody->id }}" @selected(old('planet_id') == $celestialBody->id)>
+                                                        {{ $celestialBody->username }} — {{ $celestialBody->name }}
+                                                        [{{ $celestialBody->galaxy }}:{{ $celestialBody->system }}:{{ $celestialBody->planet }}]
+                                                        ({{ __('t_ingame.admin.' . ((int)$celestialBody->planet_type === \OGame\Models\Enums\PlanetType::Moon->value ? 'dev_moon' : 'dev_planet')) }},
+                                                        {{ $celestialBody->field_max + $celestialBody->terraformer * 5 + intdiv($celestialBody->terraformer, 2) + $celestialBody->lunar_base * 3 }}
+                                                        {{ __('t_ingame.admin.dev_fields') }})
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div class="fieldwrapper">
+                                        <label class="styled textBeefy" for="field_count">
+                                            {{ __('t_ingame.admin.dev_set_fields_count') }}
+                                        </label>
+                                        <div class="thefield">
+                                            <input type="number" id="field_count" name="field_count" class="textInput textCenter textBeefy"
+                                                   min="1" max="10000" value="{{ old('field_count') }}" required>
+                                        </div>
+                                    </div>
+                                    <div class="fieldwrapper" style="text-align: center;">
+                                        <p>{{ __('t_ingame.admin.dev_set_fields_description') }}</p>
+                                        <input type="submit" class="btn_blue" value="{{ __('t_ingame.admin.dev_set_fields_button') }}">
+                                    </div>
+                                </div>
+                            </form>
+
                             <form action="{{ route('admin.developershortcuts.create-debris') }}" name="form" method="post">
                                 {{ csrf_field() }}
                                 <p class="box_highlight textCenter no_buddies">{{ __('t_ingame.admin.dev_create_debris') }}</p>

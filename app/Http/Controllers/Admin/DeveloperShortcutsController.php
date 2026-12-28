@@ -62,6 +62,27 @@ class DeveloperShortcutsController extends OGameController
                 'users.username',
             ]);
 
+        $celestialBodies = Planet::query()
+            ->join('users', 'users.id', '=', 'planets.user_id')
+            ->whereIn('planets.planet_type', [PlanetType::Planet->value, PlanetType::Moon->value])
+            ->where('planets.destroyed', 0)
+            ->orderBy('users.username')
+            ->orderBy('planets.galaxy')
+            ->orderBy('planets.system')
+            ->orderBy('planets.planet')
+            ->get([
+                'planets.id',
+                'planets.name',
+                'planets.galaxy',
+                'planets.system',
+                'planets.planet',
+                'planets.planet_type',
+                'planets.field_max',
+                'planets.terraformer',
+                'planets.lunar_base',
+                'users.username',
+            ]);
+
         return view('ingame.admin.developershortcuts')->with([
             'units' => $units,
             'buildings' => [...ObjectService::getBuildingObjects(), ...ObjectService::getStationObjects()],
@@ -69,6 +90,7 @@ class DeveloperShortcutsController extends OGameController
             'currentPlanet' => $playerService->planets->current(),
             'settings' => $settingsService,
             'planetsWithoutMoons' => $planetsWithoutMoons,
+            'celestialBodies' => $celestialBodies,
         ]);
     }
 
@@ -314,6 +336,74 @@ class DeveloperShortcutsController extends OGameController
 
         return redirect()->back()->with('status', __('t_ingame.admin.dev_grant_moon_success', [
             'coordinates' => $moon->getPlanetCoordinates()->asString(),
+        ]));
+    }
+
+    /**
+     * Sets the effective field capacity for a planet or moon.
+     */
+    public function updatePlanetFields(Request $request, PlanetServiceFactory $planetServiceFactory): RedirectResponse
+    {
+        $validated = $request->validate([
+            'planet_id' => [
+                'required',
+                'integer',
+                Rule::exists('planets', 'id')
+                    ->whereIn('planet_type', [PlanetType::Planet->value, PlanetType::Moon->value])
+                    ->where('destroyed', 0),
+            ],
+            'field_count' => 'required|integer|min:1|max:10000',
+        ]);
+
+        $planetId = (int)$validated['planet_id'];
+        $fieldCount = (int)$validated['field_count'];
+        $result = DB::transaction(function () use ($planetId, $fieldCount, $planetServiceFactory): array {
+            $planetModel = Planet::query()
+                ->whereKey($planetId)
+                ->lockForUpdate()
+                ->first();
+
+            if ($planetModel === null || (int)$planetModel->destroyed !== 0) {
+                return ['status' => 'unavailable'];
+            }
+
+            $planet = $planetServiceFactory->make($planetId, true);
+            if ($planet === null || $planet->isDestroyed()) {
+                return ['status' => 'unavailable'];
+            }
+
+            $occupiedFields = $planet->getBuildingCount();
+            $fieldBonus = $planet->getPlanetFieldMax() - (int)$planetModel->field_max;
+            $minimumFields = max($occupiedFields, $fieldBonus);
+            if ($fieldCount < $minimumFields) {
+                return [
+                    'status' => 'too_few_fields',
+                    'minimum' => $minimumFields,
+                ];
+            }
+
+            $planetModel->field_max = $fieldCount - $fieldBonus;
+            $planetModel->save();
+
+            return [
+                'status' => 'success',
+                'coordinates' => $planet->getPlanetCoordinates()->asString(),
+            ];
+        });
+
+        if ($result['status'] === 'unavailable') {
+            return redirect()->back()->with('error', __('t_ingame.admin.dev_set_fields_unavailable'));
+        }
+
+        if ($result['status'] === 'too_few_fields') {
+            return redirect()->back()->with('error', __('t_ingame.admin.dev_set_fields_too_few', [
+                'minimum' => $result['minimum'],
+            ]));
+        }
+
+        return redirect()->back()->with('status', __('t_ingame.admin.dev_set_fields_success', [
+            'coordinates' => $result['coordinates'],
+            'field_count' => $fieldCount,
         ]));
     }
 
