@@ -34862,6 +34862,29 @@ function renderContentGalaxy(json) {
 
     $("#galaxyRow" + galaxyContentObject.position).addClass(galaxyContentObject.positionFilters);
 
+    if (galaxyContentObject.playerId === 99999 && galaxyContentObject.planets.some(planet => planet.isDestroyed)) {
+      $("#galaxyRow" + galaxyContentObject.position + " .cellPlayerName").text(galaxyContentObject.player.playerName);
+
+      for (const planet of galaxyContentObject.planets) {
+        switch (planet.planetType) {
+          case 1:
+            $("#galaxyRow" + galaxyContentObject.position + " .cellPlanetName").text(planet.planetName);
+            $("#galaxyRow" + galaxyContentObject.position + " .cellPlanet").html(`<div class="microplanet ${planet.imageInformation}"></div>`);
+            break;
+
+          case 2:
+            renderDebris(galaxyContentObject, planet, json.system);
+            break;
+
+          case 3:
+            $("#galaxyRow" + galaxyContentObject.position + " .cellMoon").html(`<div class="micromoon ${planet.imageInformation}"></div>`);
+            break;
+        }
+      }
+
+      continue;
+    }
+
     if (galaxyContentObject.planets.length > 0) {
       let shouldLoadPlayerToo = false;
 
@@ -34917,6 +34940,11 @@ function renderDebris(galaxyContentObject, planet, systemData) {
 }
 
 function renderMoon(galaxyContentObject, planet, systemData) {
+  if (planet.isDestroyed) {
+    $("#galaxyRow" + galaxyContentObject.position + " .cellMoon").html(`<div class="micromoon ${planet.imageInformation}"></div>`);
+    return;
+  }
+
   $("#galaxyRow" + galaxyContentObject.position + " .cellMoon").html(`<a href="javascript: void(0);" onclick="${getEspionageMission(galaxyContentObject, planet, systemData)}"><div class="micromoon ${planet.imageInformation}"></div></a>`);
   $("#galaxyRow" + galaxyContentObject.position + " .cellMoon .micromoon").append(getActivityStar(planet.activity)).append(addFleetContainer(galaxyContentObject.position, planet.planetType)).append(getFleetIcon(planet.fleet, galaxyContentObject.position, planet.planetType)).attr('data-moon-id', planet.planetId).attr('rel', 'moon' + galaxyContentObject.position).addClass("tooltipRel tooltipClose tooltipRight js_hideTipOnMobile").append(getMoonTooltip(planet, galaxyContentObject, systemData));
 }

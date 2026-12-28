@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use Illuminate\Support\Facades\Date;
+use OGame\Factories\PlanetServiceFactory;
 use OGame\Models\Enums\PlanetType;
 use OGame\Models\FleetMission;
 use OGame\Models\Resources;
@@ -128,6 +129,56 @@ class GalaxyTest extends IsolatedAccountTestCase
         $response->assertJsonPath('system.usedFleetSlots', 1);
         $response->assertJsonPath('system.maximumFleetSlots', 1);
         $response->assertJsonPath('system.canFly', false);
+    }
+
+    public function testGalaxyAjaxReturnsAbandonedPlanetsWithoutBreakingTheResponse(): void
+    {
+        $planet = $this->secondPlanetService;
+        $this->assertNotNull($planet);
+
+        $planet->markAsDestroyed();
+        $coordinates = $planet->getPlanetCoordinates();
+
+        $this->get('/');
+
+        $response = $this->post('ajax/galaxy', [
+            '_token' => csrf_token(),
+            'galaxy' => $coordinates->galaxy,
+            'system' => $coordinates->system,
+        ]);
+
+        $response->assertOk();
+        $galaxyContent = $response->json('system.galaxyContent');
+        $destroyedPlanetRow = collect($galaxyContent)->firstWhere('position', $coordinates->position);
+
+        $this->assertIsArray($destroyedPlanetRow);
+        $this->assertSame(99999, $destroyedPlanetRow['playerId']);
+        $this->assertTrue($destroyedPlanetRow['planets'][0]['isDestroyed']);
+        $this->assertNull($destroyedPlanetRow['planets'][0]['activity']);
+    }
+
+    public function testGalaxyAjaxReturnsAnAbandonedMoonOnAnActivePlanet(): void
+    {
+        $moon = resolve(PlanetServiceFactory::class)->createMoonForPlanet($this->planetService, 2_000_000, 20);
+        $moon->markAsDestroyed();
+        $coordinates = $this->planetService->getPlanetCoordinates();
+
+        $this->get('/');
+
+        $response = $this->post('ajax/galaxy', [
+            '_token' => csrf_token(),
+            'galaxy' => $coordinates->galaxy,
+            'system' => $coordinates->system,
+        ]);
+
+        $response->assertOk();
+        $galaxyContent = $response->json('system.galaxyContent');
+        $planetRow = collect($galaxyContent)->firstWhere('position', $coordinates->position);
+
+        $this->assertIsArray($planetRow);
+        $this->assertSame($this->currentUserId, $planetRow['playerId']);
+        $this->assertTrue($planetRow['planets'][1]['isDestroyed']);
+        $this->assertNull($planetRow['planets'][1]['activity']);
     }
 
     /**
