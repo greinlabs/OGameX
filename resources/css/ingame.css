@@ -56,6 +56,27 @@
     text-decoration: none;
 }
 
+#rechts #norm .planet-field-count {
+    color: #6f9fc8;
+    display: block;
+    font-size: 10px;
+    line-height: 12px;
+}
+
+#rechts #cutty #myPlanets .planet-field-count {
+    color: #6f9fc8;
+    font-size: 10px;
+    left: 43px;
+    line-height: 12px;
+    position: absolute;
+    top: 36px;
+    white-space: nowrap;
+}
+
+#rechts .planetlink.active .planet-field-count {
+    color: #9c0;
+}
+
 #officerscomponent,
 #officerscomponent #inhalt,
 #officerscomponent .contentRS,

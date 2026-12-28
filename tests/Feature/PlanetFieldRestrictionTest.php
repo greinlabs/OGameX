@@ -12,6 +12,20 @@ use Tests\IsolatedAccountTestCase;
  */
 class PlanetFieldRestrictionTest extends IsolatedAccountTestCase
 {
+    public function testPlanetListShowsOccupiedAndTotalFieldsBelowCoordinates(): void
+    {
+        $planet = Planet::query()->findOrFail($this->planetService->getPlanetId());
+        $planet->field_max = 42;
+        $planet->save();
+        $this->planetService->reloadPlanet();
+
+        $response = $this->get('/overview');
+
+        $response->assertOk()
+            ->assertSee('planet-field-count', false)
+            ->assertSee($this->planetService->getBuildingCount() . '/42');
+    }
+
     /**
      * Test that a building cannot be built when planet fields are full.
      *

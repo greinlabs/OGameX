@@ -1724,6 +1724,7 @@ However, the Space Dock's engineers think that some of the remains can be salvag
                                         @endif
                                         <span class="planet-name ">{!! $planet->getPlanetName() !!}</span>
                                         <span class="planet-koords ">[{!! $planet->getPlanetCoordinates()->asString() !!}]</span>
+                                        <span class="planet-field-count">{{ $planet->getBuildingCount() }}/{{ $planet->getPlanetFieldMax() }}</span>
                                     </a>
 
                                     @if ($planet->isBuilding())
