@@ -12,6 +12,7 @@ use OGame\Facades\AppUtil;
 use OGame\Factories\PlanetServiceFactory;
 use OGame\Factories\PlayerServiceFactory;
 use OGame\GameMessages\BotActivity;
+use OGame\GameMessages\BotCycleSummary;
 use OGame\GameObjects\Models\Enums\GameObjectType;
 use OGame\GameObjects\Models\Units\UnitCollection;
 use OGame\Models\Enums\PlanetType;
@@ -40,6 +41,8 @@ class BotService
     public function runScheduledCycle(): array
     {
         $result = ['spawned' => 0, 'attacks' => 0, 'produced' => 0, 'errors' => []];
+        $attackActivities = [];
+        $spendingActivities = [];
         $now = (int)now()->timestamp;
         $cycleLock = Cache::lock('ogamex-bot-cycle', 300);
         if (!$cycleLock->get()) {
@@ -79,9 +82,10 @@ class BotService
                 (bool)(int)$this->settingsService->get('bot_attack_enabled', 1)
                 && ($now - $lastAttack) >= $attackInterval
             ) {
-                $attackResult = $this->runAttackRound();
+                $attackResult = $this->runAttackRound(false);
                 $result['attacks'] = $attackResult['attacks'];
                 $result['errors'] = [...$result['errors'], ...$attackResult['errors']];
+                $attackActivities = [...$attackActivities, ...$attackResult['activities']];
                 $this->settingsService->set('bot_last_attack_at', $now);
             }
 
@@ -98,9 +102,10 @@ class BotService
                 ? $now - $productionInterval
                 : (int)$lastProductionSetting;
             if (($now - $lastProduction) >= $productionInterval) {
-                $productionResult = $this->produceForBots();
+                $productionResult = $this->produceForBots(false);
                 $result['produced'] = $productionResult['produced'];
                 $result['errors'] = [...$result['errors'], ...$productionResult['errors']];
+                $spendingActivities = [...$spendingActivities, ...$productionResult['activities']];
                 $retryDelay = min($productionInterval, 3600);
                 $lastProductionAt = $productionResult['errors'] === [] && $productionResult['produced'] > 0
                     ? $now
@@ -111,17 +116,19 @@ class BotService
             $cycleLock->release();
         }
 
+        $this->notifyBotCycleSummary($attackActivities, $spendingActivities, $result['errors']);
+
         return $result;
     }
 
     /**
      * Run one probabilistic attack round independently of the configured schedule.
      *
-     * @return array{attacks: int, errors: array<string>}
+     * @return array{attacks: int, errors: array<string>, activities: array<string>}
      */
-    public function runAttackRound(): array
+    public function runAttackRound(bool $sendSummary = true): array
     {
-        $result = ['attacks' => 0, 'errors' => []];
+        $result = ['attacks' => 0, 'errors' => [], 'activities' => []];
         $chance = min(100, max(0, (int)$this->settingsService->get('bot_attack_chance', 75)));
 
         foreach (User::where('is_bot', true)->where('vacation_mode', false)->get() as $bot) {
@@ -130,13 +137,28 @@ class BotService
             }
 
             try {
-                if ($this->makeBotAttack($bot) !== null) {
+                $mission = $this->makeBotAttack($bot);
+                if ($mission !== null) {
                     $result['attacks']++;
+                    $result['activities'][] = sprintf(
+                        '%s launched an attack from [%d:%d:%d] to [%d:%d:%d].',
+                        $bot->username,
+                        $mission->galaxy_from,
+                        $mission->system_from,
+                        $mission->position_from,
+                        $mission->galaxy_to,
+                        $mission->system_to,
+                        $mission->position_to
+                    );
                 }
             } catch (Throwable $e) {
                 Log::error('Bot attack round failed for bot', ['bot_id' => $bot->id, 'exception' => $e]);
                 $result['errors'][] = 'Bot attack failed.';
             }
+        }
+
+        if ($sendSummary) {
+            $this->notifyBotCycleSummary($result['activities'], [], $result['errors']);
         }
 
         return $result;
@@ -145,14 +167,17 @@ class BotService
     /**
      * Spend the configured share of each bot planet's stored resources on units, buildings, and research.
      *
-     * @return array{produced: int, errors: array<string>}
+     * @return array{produced: int, errors: array<string>, activities: array<string>}
      */
-    public function produceForBots(): array
+    public function produceForBots(bool $sendSummary = true): array
     {
-        $result = ['produced' => 0, 'errors' => []];
+        $result = ['produced' => 0, 'errors' => [], 'activities' => []];
         $productionLock = Cache::lock('ogamex-bot-production', 300);
         if (!$productionLock->get()) {
             $result['errors'][] = 'Bot production is already running.';
+            if ($sendSummary) {
+                $this->notifyBotCycleSummary([], [], $result['errors']);
+            }
             return $result;
         }
 
@@ -248,6 +273,12 @@ class BotService
                                 if ($investments !== []) {
                                     $action .= "\nInvestments:\n- " . implode("\n- ", $investments);
                                 }
+                                $result['activities'][] = sprintf(
+                                    'Bot %s at %s:\n%s',
+                                    $bot->username,
+                                    $coordinates,
+                                    $action
+                                );
                                 Log::info('Bot resources spent', [
                                     'bot_id' => $bot->id,
                                     'bot_name' => $bot->username,
@@ -255,7 +286,6 @@ class BotService
                                     'resources_spent' => $spent,
                                     'investments' => $investments,
                                 ]);
-                                $this->notifyAdmins($bot->username, $coordinates, $action);
                             }
                         } catch (Throwable $e) {
                             Log::error('Bot production failed for planet', [
@@ -278,6 +308,10 @@ class BotService
             }
         } finally {
             $productionLock->release();
+        }
+
+        if ($sendSummary) {
+            $this->notifyBotCycleSummary([], $result['activities'], $result['errors']);
         }
 
         return $result;
@@ -802,12 +836,6 @@ class BotService
                 'bot_last_action_at' => now(),
                 'time' => (string)now()->timestamp,
             ]);
-            $this->notifyAdmins(
-                $bot->username,
-                '[' . $target->galaxy . ':' . $target->system . ':' . $target->planet . ']',
-                'Bot launched an attack.'
-            );
-
             return $mission;
         } finally {
             $attackLock->release();
@@ -862,6 +890,54 @@ class BotService
                     'action' => $action,
                     'error' => $e->getMessage(),
                     'exception' => $e,
+                ]);
+            }
+        }
+    }
+
+    /**
+     * @param array<string> $attacks
+     * @param array<string> $spending
+     * @param array<string> $errors
+     */
+    private function notifyBotCycleSummary(array $attacks, array $spending, array $errors): void
+    {
+        $sections = [];
+        if ($attacks !== []) {
+            $sections[] = sprintf(
+                "Attacks launched (%d):\n- %s",
+                count($attacks),
+                implode("\n- ", $attacks)
+            );
+        }
+        if ($spending !== []) {
+            $sections[] = sprintf(
+                "Resource spending entries (%d):\n- %s",
+                count($spending),
+                implode("\n- ", $spending)
+            );
+        }
+        if ($errors !== []) {
+            $sections[] = "Errors:\n- " . implode("\n- ", array_unique($errors));
+        }
+        if ($sections === []) {
+            return;
+        }
+
+        $action = implode("\n\n", $sections);
+        foreach (User::role('admin')->get() as $admin) {
+            try {
+                $this->messageService->sendSystemMessageToPlayer(
+                    $this->playerServiceFactory->make($admin->id, true),
+                    BotCycleSummary::class,
+                    ['action' => $action]
+                );
+            } catch (Throwable $exception) {
+                Log::error('Bot cycle summary notification failed', [
+                    'admin_id' => $admin->id,
+                    'action' => $action,
+                    'error' => $exception->getMessage(),
+                    'exception' => $exception,
                 ]);
             }
         }

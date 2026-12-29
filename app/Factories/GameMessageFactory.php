@@ -8,8 +8,9 @@ use OGame\GameMessages\AcsDefendArrivalHost;
 use OGame\GameMessages\AcsDefendArrivalSender;
 use OGame\GameMessages\AllianceApplicationReceived;
 use OGame\GameMessages\AllianceBroadcast;
-use OGame\GameMessages\BotActivity;
 use OGame\GameMessages\BattleReport;
+use OGame\GameMessages\BotActivity;
+use OGame\GameMessages\BotCycleSummary;
 use OGame\GameMessages\BuddyRemoved;
 use OGame\GameMessages\BuddyRequestAccepted;
 use OGame\GameMessages\BuddyRequestReceived;
@@ -108,6 +109,7 @@ class GameMessageFactory
 
         // Bot administration notifications
         'bot_activity' => BotActivity::class,
+        'bot_cycle_summary' => BotCycleSummary::class,
 
         // Fleet union messages
         'fleet_union_invite' => FleetUnionInvite::class,

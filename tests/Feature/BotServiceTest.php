@@ -135,11 +135,14 @@ class BotServiceTest extends IsolatedAccountTestCase
 
         $this->assertGreaterThan(0, $result['produced']);
         $spendingMessage = Message::where('user_id', $this->currentUserId)
-            ->where('key', 'bot_activity')
+            ->where('key', 'bot_cycle_summary')
             ->latest('id')
             ->firstOrFail();
-        $this->assertSame($bot->username, $spendingMessage->params['bot_name']);
-        $this->assertSame($coordinates, $spendingMessage->params['coordinates']);
+        $this->assertSame(1, Message::where('user_id', $this->currentUserId)
+            ->where('key', 'bot_cycle_summary')
+            ->count());
+        $this->assertStringContainsString($bot->username, $spendingMessage->params['action']);
+        $this->assertStringContainsString($coordinates, $spendingMessage->params['action']);
         $this->assertMatchesRegularExpression(
             '/Resources spent: Metal [\d,]+, Crystal [\d,]+, Deuterium [\d,]+\./',
             $spendingMessage->params['action']
@@ -205,7 +208,15 @@ class BotServiceTest extends IsolatedAccountTestCase
         $settings->set('bot_attack_interval_days', 1);
         $settings->set('bot_attack_chance', 100);
         $settings->set('bot_last_attack_at', '');
-        $settings->set('bot_last_production_at', now()->timestamp);
+        $settings->set('bot_resource_spend_interval_hours', 1);
+        $settings->set('bot_last_production_at', now()->subHour()->timestamp);
+        $settings->set('bot_level_min', 1);
+        $settings->set('bot_level_max', 1);
+        foreach (BotResourceAllocation::GROUPS as $group) {
+            $settings->set($group['setting'], 0);
+        }
+        $settings->set('bot_mining_mines_percentage', 100);
+        User::findOrFail($this->currentUserId)->assignRole('admin');
 
         $bot = resolve(BotService::class)->spawnBot();
         $botPlanet = Planet::where('user_id', $bot->id)->firstOrFail();
@@ -217,6 +228,8 @@ class BotServiceTest extends IsolatedAccountTestCase
             $botPlanet->{$ship->machine_name} = 0;
         }
         $botPlanet->large_cargo = 1;
+        $botPlanet->metal = 1000000;
+        $botPlanet->crystal = 1000000;
         $botPlanet->deuterium = 1000000;
         $botPlanet->save();
         Planet::where('user_id', $this->currentUserId)
@@ -235,6 +248,23 @@ class BotServiceTest extends IsolatedAccountTestCase
 
         $this->assertSame(1, $result['attacks'], json_encode($result));
         $this->assertSame(1, FleetMission::where('user_id', $bot->id)->where('mission_type', 1)->count());
+        $this->assertGreaterThan(0, $result['produced'], json_encode($result));
+        $this->assertSame(1, Message::where('user_id', $this->currentUserId)
+            ->where('key', 'bot_cycle_summary')
+            ->count());
+        $summary = Message::where('user_id', $this->currentUserId)
+            ->where('key', 'bot_cycle_summary')
+            ->firstOrFail();
+        $this->assertStringContainsString('Attacks launched (1)', $summary->params['action']);
+        $this->assertStringContainsString(
+            'Resource spending entries (',
+            $summary->params['action']
+        );
+        $this->assertStringContainsString($bot->username, $summary->params['action']);
+        $this->assertStringContainsString(
+            sprintf('[%d:%d:%d]', $botPlanet->galaxy, $botPlanet->system, $botPlanet->planet),
+            $summary->params['action']
+        );
     }
 
     public function testSpawnScheduleRunsWithoutRunningTheAttackSchedule(): void

@@ -421,6 +421,12 @@ Bot: :bot_name
 Coordenadas: :coordinates',
     ],
 
+    'bot_cycle_summary' => [
+        'from' => 'Controle de Bots',
+        'subject' => 'Resumo do ciclo de bots',
+        'body' => ':action',
+    ],
+
     'planet_relocation_success' => [
         'from' => 'Gerenciar colônias',
         'subject' => 'A relocação de :planet_name foi bem-sucedida',
