@@ -59,10 +59,22 @@
                             <div class="fieldwrapper"><label class="styled textBeefy">Attack round interval (days):</label><div class="thefield"><input type="number" min="1" max="3650" class="textInput w130 textCenter textBeefy" name="bot_attack_interval_days" value="{{ $bot_attack_interval_days }}"></div></div>
                             <div class="fieldwrapper"><label class="styled textBeefy">Chance per bot per attack round (%):</label><div class="thefield"><input type="number" min="0" max="100" class="textInput w130 textCenter textBeefy" name="bot_attack_chance" value="{{ $bot_attack_chance }}"></div></div>
                             <div class="fieldwrapper"><label class="styled textBeefy">Bot resource spending cycle (hours):</label><div class="thefield"><input type="number" min="1" max="87600" class="textInput w130 textCenter textBeefy" name="bot_resource_spend_interval_hours" value="{{ $bot_resource_spend_interval_hours }}"></div></div>
-                            <div class="fieldwrapper"><label class="styled textBeefy">Resource allocation for attack ships (% of stored resources):</label><div class="thefield"><input type="number" min="0" max="100" class="textInput w130 textCenter textBeefy" name="bot_attack_percentage" value="{{ $bot_attack_percentage }}"></div></div>
-                            <div class="fieldwrapper"><label class="styled textBeefy">Defense allocation (% of stored resources):</label><div class="thefield"><input type="number" min="0" max="100" class="textInput w130 textCenter textBeefy" name="bot_defense_percentage" value="{{ $bot_defense_percentage }}"></div></div>
-                            <div class="fieldwrapper"><label class="styled textBeefy">Research allocation (% of stored resources):</label><div class="thefield"><input type="number" min="0" max="100" class="textInput w130 textCenter textBeefy" name="bot_research_percentage" value="{{ $bot_research_percentage }}"></div></div>
-                            <div class="fieldwrapper"><label class="styled textBeefy">Mining allocation (% of stored resources):</label><div class="thefield"><input type="number" min="0" max="100" class="textInput w130 textCenter textBeefy" name="bot_mining_percentage" value="{{ $bot_mining_percentage }}"></div></div>
+                            <p class="box_highlight textCenter no_buddies">Resource allocation by subgroup (% of each planet's stored resources; combined maximum: 100%)</p>
+                            @error('bot_resource_allocation_total')
+                                <p class="textCenter" role="alert">{{ $message }}</p>
+                            @enderror
+                            @foreach ($bot_allocation_groups as $section => $groups)
+                                <p class="box_highlight textCenter no_buddies">{{ $section }}</p>
+                                @foreach ($groups as $group)
+                                    <div class="fieldwrapper">
+                                        <label class="styled textBeefy">{{ $group['label'] }} allocation (% of total):</label>
+                                        <div class="thefield">
+                                            <input type="number" min="0" max="100" class="textInput w130 textCenter textBeefy"
+                                                   name="{{ $group['setting'] }}" value="{{ $group['percentage'] }}">
+                                        </div>
+                                    </div>
+                                @endforeach
+                            @endforeach
                         </div>
 
                         <p class="box_highlight textCenter no_buddies">Random resource grants</p>

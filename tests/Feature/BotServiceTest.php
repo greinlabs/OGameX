@@ -16,6 +16,7 @@ use OGame\Models\PlanetMove;
 use OGame\Models\ResearchQueue;
 use OGame\Models\UnitQueue;
 use OGame\Models\User;
+use OGame\Services\BotResourceAllocation;
 use OGame\Services\BotService;
 use OGame\Services\MessageService;
 use OGame\Services\ObjectService;
@@ -333,6 +334,71 @@ class BotServiceTest extends IsolatedAccountTestCase
         $this->assertGreaterThanOrEqual(50000, $planet->deuterium);
     }
 
+    public function testConfiguredSpendingSubgroupOnlyBuildsItsOwnUnitTypes(): void
+    {
+        $settings = resolve(SettingsService::class);
+        $settings->set('bot_max_count', 10);
+        foreach (BotResourceAllocation::GROUPS as $group) {
+            $settings->set($group['setting'], 0);
+        }
+        $settings->set('bot_attack_light_ships_percentage', 100);
+
+        $bot = resolve(BotService::class)->spawnBot();
+        $planet = Planet::where('user_id', $bot->id)->firstOrFail();
+        $planet->shipyard = 1;
+        $planet->research_lab = 1;
+        $planet->metal = 1000000;
+        $planet->crystal = 1000000;
+        $planet->deuterium = 1000000;
+        $planet->save();
+        $player = resolve(PlayerServiceFactory::class)->make($bot->id, true);
+        $player->setResearchLevel('energy_technology', 1);
+        $player->setResearchLevel('combustion_drive', 1);
+
+        $result = resolve(BotService::class)->forceResourceSpend();
+
+        $this->assertSame([], $result['errors']);
+        $lightFighterId = ObjectService::getObjectByMachineName('light_fighter')->id;
+        $this->assertGreaterThan(0, UnitQueue::where('planet_id', $planet->id)
+            ->where('object_id', $lightFighterId)
+            ->where('processed', 0)
+            ->count());
+        $this->assertSame(1, UnitQueue::where('planet_id', $planet->id)->where('processed', 0)->count());
+        $this->assertSame(0, BuildingQueue::where('planet_id', $planet->id)->where('processed', 0)->count());
+        $this->assertSame(0, ResearchQueue::where('planet_id', $planet->id)->where('processed', 0)->count());
+    }
+
+    public function testAdminCanSaveSubgroupAllocationsWhenTheirCombinedTotalIsAtMostOneHundred(): void
+    {
+        User::findOrFail($this->currentUserId)->assignRole('admin');
+        $payload = $this->validBotSettingsPayload();
+        $payload['bot_attack_light_ships_percentage'] = 25;
+        $payload['bot_defense_heavy_percentage'] = 75;
+
+        $this->post(route('admin.botsettings.update'), $payload)
+            ->assertRedirect(route('admin.botsettings.index'))
+            ->assertSessionHas('success');
+
+        $settings = resolve(SettingsService::class);
+        $this->assertSame('25', $settings->get('bot_attack_light_ships_percentage'));
+        $this->assertSame('75', $settings->get('bot_defense_heavy_percentage'));
+    }
+
+    public function testAdminCannotSaveSubgroupAllocationsAboveOneHundredPercent(): void
+    {
+        User::findOrFail($this->currentUserId)->assignRole('admin');
+        $payload = $this->validBotSettingsPayload();
+        $payload['bot_attack_light_ships_percentage'] = 51;
+        $payload['bot_attack_heavy_ships_percentage'] = 50;
+
+        $this->from(route('admin.botsettings.index'))
+            ->post(route('admin.botsettings.update'), $payload)
+            ->assertRedirect(route('admin.botsettings.index'))
+            ->assertSessionHasErrors('bot_resource_allocation_total');
+
+        $this->assertSame('', resolve(SettingsService::class)->get('bot_attack_light_ships_percentage'));
+    }
+
     public function testForcedProductionDoesNotQueueResearchWithLockedPrerequisites(): void
     {
         $settings = resolve(SettingsService::class);
@@ -558,5 +624,33 @@ class BotServiceTest extends IsolatedAccountTestCase
         $this->assertSame(7000.0, (float)$planet->metal - $before['metal']);
         $this->assertSame(7000.0, (float)$planet->crystal - $before['crystal']);
         $this->assertSame(7000.0, (float)$planet->deuterium - $before['deuterium']);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function validBotSettingsPayload(): array
+    {
+        $payload = [
+            'bot_spawn_interval_days' => 7,
+            'bot_attack_interval_days' => 1,
+            'bot_resource_spend_interval_hours' => 72,
+            'bot_resource_grant_metal_min' => 3000,
+            'bot_resource_grant_metal_max' => 25000,
+            'bot_resource_grant_crystal_min' => 3000,
+            'bot_resource_grant_crystal_max' => 25000,
+            'bot_resource_grant_deuterium_min' => 3000,
+            'bot_resource_grant_deuterium_max' => 25000,
+            'bot_max_count' => 20,
+            'bot_inactive_days' => 90,
+            'bot_attack_chance' => 75,
+            'bot_level_min' => 3,
+            'bot_level_max' => 25,
+        ];
+        foreach (BotResourceAllocation::GROUPS as $group) {
+            $payload[$group['setting']] = 0;
+        }
+
+        return $payload;
     }
 }

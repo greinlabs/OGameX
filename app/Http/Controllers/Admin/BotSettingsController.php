@@ -6,11 +6,13 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use OGame\Factories\PlayerServiceFactory;
 use OGame\Http\Controllers\OGameController;
 use OGame\Models\Planet;
 use OGame\Models\User;
+use OGame\Services\BotResourceAllocation;
 use OGame\Services\BotService;
 use OGame\Services\SettingsService;
 use Throwable;
@@ -32,7 +34,15 @@ class BotSettingsController extends OGameController
         $legacyProductionDays = (int)$settingsService->get('bot_resource_spend_interval_days', 0);
         $legacyGrantMin = (int)$settingsService->get('bot_resource_grant_min', 3000);
         $legacyGrantMax = (int)$settingsService->get('bot_resource_grant_max', 25000);
-        $legacyMilitaryPercentage = (int)$settingsService->get('bot_attack_defense_percentage', 30);
+        $allocationPercentages = BotResourceAllocation::percentages($settingsService);
+        $allocationGroups = [];
+        foreach (BotResourceAllocation::GROUPS as $id => $group) {
+            $allocationGroups[$group['section']][] = [
+                'label' => $group['label'],
+                'setting' => $group['setting'],
+                'percentage' => $allocationPercentages[$id],
+            ];
+        }
 
         return view('ingame.admin.botsettings')->with([
             'bot_spawn_enabled' => (bool)(int)$settingsService->get('bot_spawn_enabled', 0),
@@ -54,10 +64,7 @@ class BotSettingsController extends OGameController
             'bot_resource_grant_crystal_max' => (int)$settingsService->get('bot_resource_grant_crystal_max', $legacyGrantMax),
             'bot_resource_grant_deuterium_min' => (int)$settingsService->get('bot_resource_grant_deuterium_min', $legacyGrantMin),
             'bot_resource_grant_deuterium_max' => (int)$settingsService->get('bot_resource_grant_deuterium_max', $legacyGrantMax),
-            'bot_attack_percentage' => (int)$settingsService->get('bot_attack_percentage', $legacyMilitaryPercentage),
-            'bot_defense_percentage' => (int)$settingsService->get('bot_defense_percentage', 0),
-            'bot_research_percentage' => (int)$settingsService->get('bot_research_percentage', 10),
-            'bot_mining_percentage' => (int)$settingsService->get('bot_mining_percentage', 10),
+            'bot_allocation_groups' => $allocationGroups,
             'bot_level_min' => (int)$settingsService->get('bot_level_min', 3),
             'bot_level_max' => (int)$settingsService->get('bot_level_max', 25),
             'bots' => $bots,
@@ -65,9 +72,14 @@ class BotSettingsController extends OGameController
         ]);
     }
 
-    public function update(SettingsService $settingsService): RedirectResponse
+    public function update(Request $request, SettingsService $settingsService): RedirectResponse
     {
-        $this->validate(request(), [
+        $allocationRules = [];
+        foreach (BotResourceAllocation::GROUPS as $group) {
+            $allocationRules[$group['setting']] = ['required', 'integer', 'min:0', 'max:100'];
+        }
+
+        $validated = $request->validate([
             'bot_spawn_interval_days' => ['required', 'integer', 'min:1', 'max:3650'],
             'bot_attack_interval_days' => ['required', 'integer', 'min:1', 'max:3650'],
             'bot_resource_spend_interval_hours' => ['required', 'integer', 'min:1', 'max:87600'],
@@ -80,13 +92,19 @@ class BotSettingsController extends OGameController
             'bot_max_count' => ['required', 'integer', 'min:0', 'max:1000'],
             'bot_inactive_days' => ['required', 'integer', 'min:1', 'max:3650'],
             'bot_attack_chance' => ['required', 'integer', 'min:0', 'max:100'],
-            'bot_attack_percentage' => ['required', 'integer', 'min:0', 'max:100'],
-            'bot_defense_percentage' => ['required', 'integer', 'min:0', 'max:100'],
-            'bot_research_percentage' => ['required', 'integer', 'min:0', 'max:100'],
-            'bot_mining_percentage' => ['required', 'integer', 'min:0', 'max:100'],
             'bot_level_min' => ['required', 'integer', 'min:0', 'max:100'],
             'bot_level_max' => ['required', 'integer', 'min:1', 'max:100', 'gte:bot_level_min'],
-        ]);
+        ] + $allocationRules);
+
+        $allocationTotal = array_sum(array_map(
+            static fn (array $group): int => (int)$validated[$group['setting']],
+            BotResourceAllocation::GROUPS
+        ));
+        if ($allocationTotal > 100) {
+            throw ValidationException::withMessages([
+                'bot_resource_allocation_total' => 'The combined bot resource allocation cannot exceed 100%.',
+            ]);
+        }
 
         $spawnDays = (int)request('bot_spawn_interval_days', 7);
         $attackDays = (int)request('bot_attack_interval_days', 1);
@@ -113,10 +131,9 @@ class BotSettingsController extends OGameController
                 (int)request('bot_resource_grant_' . $resource . '_max', 25000)
             );
         }
-        $settingsService->set('bot_attack_percentage', (int)request('bot_attack_percentage', 30));
-        $settingsService->set('bot_defense_percentage', (int)request('bot_defense_percentage', 30));
-        $settingsService->set('bot_research_percentage', (int)request('bot_research_percentage', 10));
-        $settingsService->set('bot_mining_percentage', (int)request('bot_mining_percentage', 10));
+        foreach (BotResourceAllocation::GROUPS as $group) {
+            $settingsService->set($group['setting'], (int)$validated[$group['setting']]);
+        }
         $settingsService->set('bot_level_min', (int)request('bot_level_min', 3));
         $settingsService->set('bot_level_max', (int)request('bot_level_max', 25));
 
